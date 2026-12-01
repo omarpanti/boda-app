@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useRef, useEffect } from 'react'
-import { createTable, updateTablePosition, updateTableRotation, assignGuestToTable, deleteTable, createLayoutElement, updateLayoutElementPosition, updateLayoutElementRotation, updateLayoutElementSize, deleteLayoutElement } from './actions'
+import { createTable, updateTable, updateTablePosition, updateTableRotation, assignGuestToTable, deleteTable, createLayoutElement, updateLayoutElementPosition, updateLayoutElementRotation, updateLayoutElementSize, deleteLayoutElement } from './actions'
 
 type Guest = { id: number, name: string, gender: string, tableId: number | null, rsvpStatus: string }
 type Table = { id: number, number: number | null, name: string, capacity: number, shape: string, x_position: number, y_position: number, rotation: number, guests: Guest[] }
@@ -10,7 +10,7 @@ type LayoutElement = { id: number, type: string, name: string, width: number, he
 export default function TablesClient({ initialTables, initialGuests, initialLayout }: { initialTables: Table[], initialGuests: Guest[], initialLayout: LayoutElement[] }) {
   const [newTableNumber, setNewTableNumber] = useState<number | ''>('')
   const [newTableName, setNewTableName] = useState('')
-  const [newTableCapacity, setNewTableCapacity] = useState(8)
+  const [newTableCapacity, setNewTableCapacity] = useState<number | ''>(8)
   const [newTableShape, setNewTableShape] = useState('ROUND')
   const [isLightMode, setIsLightMode] = useState(false)
   
@@ -20,6 +20,15 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
   const [selectedItem, setSelectedItem] = useState<{type: 'TABLE'|'LAYOUT', id: number} | null>(null)
   const [positionOverrides, setPositionOverrides] = useState<Record<string, {x: number, y: number, r?: number}>>({})
   
+  // Edit Table Modal State
+  const [editingTable, setEditingTable] = useState<Table | null>(null)
+  const [editTableNumber, setEditTableNumber] = useState<number | ''>('')
+  const [editTableName, setEditTableName] = useState('')
+  const [editTableCapacity, setEditTableCapacity] = useState<number | ''>(8)
+  const [editTableShape, setEditTableShape] = useState('ROUND')
+  const [editTableError, setEditTableError] = useState<string | null>(null)
+  const [isSavingTable, setIsSavingTable] = useState(false)
+
   // UI State
   const [isDrawerOpen, setIsDrawerOpen] = useState(false)
   const [showAddMenu, setShowAddMenu] = useState(false)
@@ -176,132 +185,485 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
     window.open(pdfUrl, '_blank')
   }
 
-  const handleExportPDF = async () => {
-    const { jsPDF } = await import('jspdf')
-    const autoTable = (await import('jspdf-autotable')).default
-    
-    const doc = new jsPDF()
-    const primaryColor: [number, number, number] = [165, 160, 90]
-    
-    let allConfirmedGuests: { name: string, tableName: string }[] = []
-    let totalConfirmedInTables = 0
+  const getShapeLabel = (shape: string) => {
+    if (shape === 'ROUND') return 'Redonda'
+    if (shape === 'SQUARE') return 'Cuadrada'
+    if (shape === 'RECTANGULAR') return 'Rectangular'
+    return shape
+  }
 
-    initialTables.forEach(table => {
-      const confirmed = table.guests.filter(g => g.rsvpStatus === 'CONFIRMED')
-      confirmed.forEach(g => {
-        allConfirmedGuests.push({ name: g.name, tableName: `Mesa ${table.number ? table.number : table.name}` })
-        totalConfirmedInTables++
+  const getReportDataset = () => {
+    const sortedTables = [...initialTables].sort((a, b) => {
+      const aHasNum = a.number !== null && a.number !== undefined
+      const bHasNum = b.number !== null && b.number !== undefined
+      if (aHasNum && bHasNum) return (a.number as number) - (b.number as number)
+      if (aHasNum) return -1
+      if (bHasNum) return 1
+      return a.name.localeCompare(b.name, 'es')
+    })
+
+    const tableGroups = sortedTables.map(table => {
+      const guests = [...table.guests]
+        .filter(g => g.rsvpStatus === 'CONFIRMED')
+        .sort((a, b) => a.name.localeCompare(b.name, 'es'))
+      return { table, guests }
+    })
+
+    const unassignedConfirmed = [...initialGuests]
+      .filter(g => g.tableId === null && g.rsvpStatus === 'CONFIRMED')
+      .sort((a, b) => a.name.localeCompare(b.name, 'es'))
+
+    const alphabeticalGuests: {
+      name: string
+      gender: string
+      tableNumber: string
+      tableName: string
+      hasTable: boolean
+    }[] = []
+
+    let totalAssigned = 0
+    tableGroups.forEach(({ table, guests }) => {
+      const numLabel = table.number !== null && table.number !== undefined ? `Mesa #${table.number}` : 'Sin N°'
+      guests.forEach(g => {
+        totalAssigned++
+        alphabeticalGuests.push({
+          name: g.name,
+          gender: g.gender === 'M' ? 'Hombre' : 'Mujer',
+          tableNumber: numLabel,
+          tableName: table.name,
+          hasTable: true
+        })
       })
     })
 
-    const unassignedConfirmed = initialGuests.filter(g => g.tableId === null && g.rsvpStatus === 'CONFIRMED')
     unassignedConfirmed.forEach(g => {
-      allConfirmedGuests.push({ name: g.name, tableName: '⚠️ SIN MESA' })
+      alphabeticalGuests.push({
+        name: g.name,
+        gender: g.gender === 'M' ? 'Hombre' : 'Mujer',
+        tableNumber: 'SIN MESA',
+        tableName: 'Pendiente de asignar',
+        hasTable: false
+      })
     })
 
-    allConfirmedGuests.sort((a, b) => a.name.localeCompare(b.name))
+    alphabeticalGuests.sort((a, b) => a.name.localeCompare(b.name, 'es'))
 
-    doc.setFontSize(22)
-    doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2])
-    doc.text('M & O - Lista de Recepción (Hostess)', 105, 20, { align: 'center' })
-    
-    doc.setFontSize(11)
-    doc.setTextColor(100, 100, 100)
-    doc.text(`Total Confirmados: ${allConfirmedGuests.length} (${unassignedConfirmed.length} sin mesa)`, 105, 28, { align: 'center' })
-    doc.text('Esta lista está ordenada alfabéticamente para facilitar la búsqueda en la entrada.', 105, 34, { align: 'center' })
+    return {
+      sortedTables,
+      tableGroups,
+      unassignedConfirmed,
+      alphabeticalGuests,
+      totalAssigned,
+      totalConfirmed: totalAssigned + unassignedConfirmed.length
+    }
+  }
 
-    const alphaRows = allConfirmedGuests.map(g => [
-      '', 
-      g.name,
-      g.tableName
-    ])
+  const handleExportPDF = async () => {
+    const { jsPDF } = await import('jspdf')
+    const autoTable = (await import('jspdf-autotable')).default
 
-    autoTable(doc, {
-      head: [['Check', 'Nombre del Invitado', 'Mesa Asignada']],
-      body: alphaRows,
-      startY: 40,
-      headStyles: { fillColor: primaryColor, textColor: [255, 255, 255], fontStyle: 'bold' },
-      columnStyles: {
-        0: { cellWidth: 20, halign: 'center' },
-        1: { cellWidth: 'auto', fontStyle: 'bold' },
-        2: { cellWidth: 40, halign: 'center' }
-      },
-      didDrawCell: function(data) {
-        if (data.section === 'body' && data.column.index === 0) {
-          doc.setDrawColor(200, 200, 200)
-          doc.setLineWidth(0.5)
-          doc.rect(data.cell.x + 6, data.cell.y + 2, 5, 5)
-        }
-      },
-      alternateRowStyles: { fillColor: [252, 251, 246] },
-      styles: { fontSize: 10, cellPadding: 3, textColor: [60, 60, 60] }
-    })
+    const {
+      tableGroups,
+      unassignedConfirmed,
+      alphabeticalGuests,
+      totalAssigned,
+      totalConfirmed
+    } = getReportDataset()
 
-    doc.addPage()
-    doc.setFontSize(18)
-    doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2])
-    doc.text('Acomodo por Mesas (Auditoría)', 105, 20, { align: 'center' })
+    const doc = new jsPDF()
+    const brandPurple: [number, number, number] = [116, 69, 112]
+    const goldColor: [number, number, number] = [165, 160, 90]
+    const todayStr = new Date().toLocaleDateString('es-MX')
+
+    // === SECCIÓN 1: INVITADOS CLASIFICADOS POR NÚMERO DE MESA ===
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(20)
+    doc.setTextColor(brandPurple[0], brandPurple[1], brandPurple[2])
+    doc.text('M & O - Invitados Clasificados por Mesa', 105, 18, { align: 'center' })
+
+    doc.setFont('helvetica', 'normal')
     doc.setFontSize(10)
-    doc.setTextColor(100, 100, 100)
-    doc.text('Para verificar quiénes deben estar sentados en cada mesa.', 105, 26, { align: 'center' })
+    doc.setTextColor(90, 90, 90)
+    doc.text(
+      `Fecha: ${todayStr}  |  Confirmados: ${totalConfirmed}  |  Con mesa: ${totalAssigned}  |  Sin mesa: ${unassignedConfirmed.length}`,
+      105,
+      25,
+      { align: 'center' }
+    )
 
-    const tableRowsGrouped: any[] = []
-    const sortedTables = [...initialTables].sort((a, b) => {
-      if (a.number && b.number) return a.number - b.number;
-      if (a.number) return -1;
-      if (b.number) return 1;
-      return a.name.localeCompare(b.name);
-    })
+    const groupedRows: any[] = []
 
-    sortedTables.forEach(table => {
-      const confirmed = table.guests.filter(g => g.rsvpStatus === 'CONFIRMED')
-      if (confirmed.length > 0) {
-        tableRowsGrouped.push([
-          { content: `Mesa ${table.number ? table.number : ''} - ${table.name} (${confirmed.length} personas)`, colSpan: 2, styles: { fillColor: [240, 238, 228], textColor: [100, 95, 40], fontStyle: 'bold' } }
+    tableGroups.forEach(({ table, guests }) => {
+      const mesaNumero = table.number !== null && table.number !== undefined ? `Mesa #${table.number}` : 'Mesa sin número'
+      groupedRows.push([
+        {
+          content: `${mesaNumero} - ${table.name}   (${guests.length} / ${table.capacity} lugares)`,
+          colSpan: 5,
+          styles: {
+            fillColor: [243, 236, 243],
+            textColor: [90, 48, 86],
+            fontStyle: 'bold',
+            fontSize: 10
+          }
+        }
+      ])
+
+      if (guests.length === 0) {
+        groupedRows.push([
+          {
+            content: 'Sin invitados asignados en esta mesa',
+            colSpan: 5,
+            styles: { textColor: [140, 140, 140], fontStyle: 'italic', halign: 'center' }
+          }
         ])
-        confirmed.forEach(g => {
-          tableRowsGrouped.push(['', g.name])
+      } else {
+        guests.forEach((g, idx) => {
+          groupedRows.push([
+            '',
+            String(idx + 1),
+            g.name,
+            g.gender === 'M' ? 'Hombre' : 'Mujer',
+            table.number !== null && table.number !== undefined ? `#${table.number}` : 'S/N'
+          ])
         })
       }
     })
 
     if (unassignedConfirmed.length > 0) {
-      tableRowsGrouped.push([
-        { content: `⚠️ SIN MESA ASIGNADA (${unassignedConfirmed.length} personas)`, colSpan: 2, styles: { fillColor: [255, 240, 240], textColor: [200, 50, 50], fontStyle: 'bold' } }
+      groupedRows.push([
+        {
+          content: `SIN MESA ASIGNADA (${unassignedConfirmed.length} personas)`,
+          colSpan: 5,
+          styles: {
+            fillColor: [254, 242, 242],
+            textColor: [185, 28, 28],
+            fontStyle: 'bold',
+            fontSize: 10
+          }
+        }
       ])
-      unassignedConfirmed.forEach(g => {
-        tableRowsGrouped.push(['', g.name])
+      unassignedConfirmed.forEach((g, idx) => {
+        groupedRows.push([
+          '',
+          String(idx + 1),
+          g.name,
+          g.gender === 'M' ? 'Hombre' : 'Mujer',
+          'SIN MESA'
+        ])
       })
     }
 
     autoTable(doc, {
-      head: [['Check', 'Invitado']],
-      body: tableRowsGrouped,
+      head: [['Check', 'N°', 'Nombre del Invitado', 'Género', 'N° Mesa']],
+      body: groupedRows,
       startY: 32,
-      headStyles: { fillColor: primaryColor, textColor: [255, 255, 255], fontStyle: 'bold' },
+      headStyles: { fillColor: brandPurple, textColor: [255, 255, 255], fontStyle: 'bold' },
       columnStyles: {
-        0: { cellWidth: 20, halign: 'center' }
+        0: { cellWidth: 18, halign: 'center' },
+        1: { cellWidth: 14, halign: 'center' },
+        2: { cellWidth: 'auto', fontStyle: 'bold' },
+        3: { cellWidth: 26, halign: 'center' },
+        4: { cellWidth: 26, halign: 'center', fontStyle: 'bold' }
       },
-      didDrawCell: function(data) {
-        if (data.section === 'body' && data.column.index === 0 && !(data.cell.raw as any)?.colSpan) {
-          doc.setDrawColor(200, 200, 200)
-          doc.setLineWidth(0.5)
-          doc.rect(data.cell.x + 6, data.cell.y + 2, 5, 5)
+      didParseCell: (data) => {
+        if (data.section === 'body' && data.column.index === 4 && data.cell.raw === 'SIN MESA') {
+          data.cell.styles.textColor = [185, 28, 28]
         }
       },
-      styles: { fontSize: 10, cellPadding: 3, textColor: [60, 60, 60] }
+      didDrawCell: (data) => {
+        if (data.section === 'body' && data.column.index === 0 && !(data.cell.raw as any)?.colSpan) {
+          doc.setDrawColor(180, 180, 180)
+          doc.setLineWidth(0.4)
+          doc.rect(data.cell.x + 6.5, data.cell.y + 2.2, 4.5, 4.5)
+        }
+      },
+      styles: { fontSize: 9.5, cellPadding: 2.8, textColor: [45, 45, 45] }
     })
+
+    // === SECCIÓN 2: LISTA ALFABÉTICA DE RECEPCIÓN (HOSTESS) ===
+    doc.addPage()
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(18)
+    doc.setTextColor(goldColor[0], goldColor[1], goldColor[2])
+    doc.text('M & O - Lista Alfabética de Recepción (Hostess)', 105, 18, { align: 'center' })
+
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(10)
+    doc.setTextColor(100, 100, 100)
+    doc.text('Ordenada alfabéticamente para ubicar rápidamente la mesa de cada invitado en la entrada.', 105, 25, { align: 'center' })
+
+    const alphaRows = alphabeticalGuests.map(g => [
+      '',
+      g.name,
+      g.tableNumber,
+      g.tableName
+    ])
+
+    autoTable(doc, {
+      head: [['Check', 'Nombre del Invitado', 'N° Mesa', 'Nombre de Mesa']],
+      body: alphaRows,
+      startY: 32,
+      headStyles: { fillColor: goldColor, textColor: [255, 255, 255], fontStyle: 'bold' },
+      columnStyles: {
+        0: { cellWidth: 18, halign: 'center' },
+        1: { cellWidth: 'auto', fontStyle: 'bold' },
+        2: { cellWidth: 30, halign: 'center', fontStyle: 'bold' },
+        3: { cellWidth: 48 }
+      },
+      didParseCell: (data) => {
+        if (data.section === 'body' && data.column.index === 2 && data.cell.raw === 'SIN MESA') {
+          data.cell.styles.textColor = [185, 28, 28]
+        }
+      },
+      didDrawCell: (data) => {
+        if (data.section === 'body' && data.column.index === 0) {
+          doc.setDrawColor(180, 180, 180)
+          doc.setLineWidth(0.4)
+          doc.rect(data.cell.x + 6.5, data.cell.y + 2.2, 4.5, 4.5)
+        }
+      },
+      alternateRowStyles: { fillColor: [252, 251, 246] },
+      styles: { fontSize: 9.5, cellPadding: 2.8, textColor: [45, 45, 45] }
+    })
+
+    // Numeración de páginas
+    const totalPages = doc.getNumberOfPages()
+    for (let i = 1; i <= totalPages; i++) {
+      doc.setPage(i)
+      doc.setFontSize(8.5)
+      doc.setTextColor(140, 140, 140)
+      doc.text(`Página ${i} de ${totalPages}`, 105, 290, { align: 'center' })
+    }
 
     const pdfBlob = doc.output('blob')
     const pdfUrl = URL.createObjectURL(pdfBlob)
-    window.open(pdfUrl, '_blank')
+    const opened = window.open(pdfUrl, '_blank')
+    if (!opened) {
+      doc.save('Reporte_Invitados_Por_Mesa_M&O.pdf')
+    }
   }
+
+  const handleExportExcel = async () => {
+    const XLSX = await import('xlsx')
+    const {
+      tableGroups,
+      unassignedConfirmed,
+      alphabeticalGuests,
+      totalAssigned,
+      totalConfirmed
+    } = getReportDataset()
+
+    const todayStr = new Date().toLocaleDateString('es-MX')
+    const wb = XLSX.utils.book_new()
+
+    // --- HOJA 1: INVITADOS CLASIFICADOS POR NÚMERO DE MESA ---
+    const byTableHeader = [
+      ['BODA MARITERE & OMAR'],
+      ['Reporte de Invitados Clasificados por Número de Mesa'],
+      [`Generado el: ${todayStr} | Total Confirmados: ${totalConfirmed} | Con Mesa: ${totalAssigned} | Sin Mesa: ${unassignedConfirmed.length}`],
+      [],
+      ['N° Mesa', 'Nombre de Mesa', 'Ocupación Mesa', 'Asiento', 'Nombre del Invitado', 'Género']
+    ]
+
+    const byTableRows: (string | number)[][] = []
+    tableGroups.forEach(({ table, guests }) => {
+      const mesaNumValue = table.number !== null && table.number !== undefined ? table.number : 'Sin número'
+      const ocupacion = `${guests.length} / ${table.capacity}`
+      guests.forEach((g, idx) => {
+        byTableRows.push([
+          mesaNumValue,
+          table.name,
+          ocupacion,
+          idx + 1,
+          g.name,
+          g.gender === 'M' ? 'Hombre' : 'Mujer'
+        ])
+      })
+    })
+
+    unassignedConfirmed.forEach((g, idx) => {
+      byTableRows.push([
+        'SIN MESA',
+        'Pendiente de asignar',
+        '-',
+        idx + 1,
+        g.name,
+        g.gender === 'M' ? 'Hombre' : 'Mujer'
+      ])
+    })
+
+    const wsByTable = XLSX.utils.aoa_to_sheet([...byTableHeader, ...byTableRows])
+    wsByTable['!merges'] = [
+      { s: { r: 0, c: 0 }, e: { r: 0, c: 5 } },
+      { s: { r: 1, c: 0 }, e: { r: 1, c: 5 } },
+      { s: { r: 2, c: 0 }, e: { r: 2, c: 5 } }
+    ]
+    wsByTable['!cols'] = [
+      { wch: 14 },
+      { wch: 28 },
+      { wch: 16 },
+      { wch: 10 },
+      { wch: 36 },
+      { wch: 12 }
+    ]
+    XLSX.utils.book_append_sheet(wb, wsByTable, 'Por Mesa')
+
+    // --- HOJA 2: LISTA ALFABÉTICA (HOSTESS) ---
+    const alphaHeader = [
+      ['BODA MARITERE & OMAR'],
+      ['Lista Alfabética de Invitados con Mesa Asignada'],
+      [`Generado el: ${todayStr} | Total Confirmados: ${totalConfirmed}`],
+      [],
+      ['Nombre del Invitado', 'N° Mesa', 'Nombre de Mesa', 'Género']
+    ]
+    const alphaRows = alphabeticalGuests.map(g => [
+      g.name,
+      g.tableNumber,
+      g.tableName,
+      g.gender
+    ])
+    const wsAlpha = XLSX.utils.aoa_to_sheet([...alphaHeader, ...alphaRows])
+    wsAlpha['!merges'] = [
+      { s: { r: 0, c: 0 }, e: { r: 0, c: 3 } },
+      { s: { r: 1, c: 0 }, e: { r: 1, c: 3 } },
+      { s: { r: 2, c: 0 }, e: { r: 2, c: 3 } }
+    ]
+    wsAlpha['!cols'] = [
+      { wch: 36 },
+      { wch: 14 },
+      { wch: 28 },
+      { wch: 12 }
+    ]
+    XLSX.utils.book_append_sheet(wb, wsAlpha, 'Lista Alfabética')
+
+    // --- HOJA 3: RESUMEN DE CAPACIDAD POR MESA ---
+    const summaryHeader = [
+      ['BODA MARITERE & OMAR'],
+      ['Resumen de Mesas y Capacidad'],
+      [`Generado el: ${todayStr} | Total de Mesas: ${tableGroups.length}`],
+      [],
+      ['N° Mesa', 'Nombre de Mesa', 'Forma', 'Invitados Asignados', 'Capacidad Máxima', 'Lugares Libres', 'Estado']
+    ]
+
+    let sumAssigned = 0
+    let sumCapacity = 0
+    const summaryRows: (string | number)[][] = tableGroups.map(({ table, guests }) => {
+      const assigned = guests.length
+      const available = Math.max(0, table.capacity - assigned)
+      sumAssigned += assigned
+      sumCapacity += table.capacity
+      const status = assigned >= table.capacity ? 'Llena' : assigned === 0 ? 'Vacía' : 'Disponible'
+      return [
+        table.number !== null && table.number !== undefined ? table.number : 'Sin número',
+        table.name,
+        getShapeLabel(table.shape),
+        assigned,
+        table.capacity,
+        available,
+        status
+      ]
+    })
+
+    summaryRows.push([
+      'TOTALES',
+      `${tableGroups.length} mesas`,
+      '',
+      sumAssigned,
+      sumCapacity,
+      Math.max(0, sumCapacity - sumAssigned),
+      unassignedConfirmed.length > 0 ? `${unassignedConfirmed.length} sin mesa` : 'Completo'
+    ])
+
+    const wsSummary = XLSX.utils.aoa_to_sheet([...summaryHeader, ...summaryRows])
+    wsSummary['!merges'] = [
+      { s: { r: 0, c: 0 }, e: { r: 0, c: 6 } },
+      { s: { r: 1, c: 0 }, e: { r: 1, c: 6 } },
+      { s: { r: 2, c: 0 }, e: { r: 2, c: 6 } }
+    ]
+    wsSummary['!cols'] = [
+      { wch: 14 },
+      { wch: 28 },
+      { wch: 14 },
+      { wch: 20 },
+      { wch: 18 },
+      { wch: 16 },
+      { wch: 16 }
+    ]
+    XLSX.utils.book_append_sheet(wb, wsSummary, 'Resumen de Mesas')
+
+    XLSX.writeFile(wb, 'Reporte_Invitados_Por_Mesa_M&O.xlsx')
+  }
+
+  const openEditTableModal = (table: Table) => {
+    setEditingTable(table)
+    setEditTableNumber(table.number !== null && table.number !== undefined ? table.number : '')
+    setEditTableName(table.name)
+    setEditTableCapacity(table.capacity)
+    setEditTableShape(table.shape)
+    setEditTableError(null)
+  }
+
+  const handleSaveTableEdit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!editingTable) return
+
+    const trimmedName = editTableName.trim()
+    if (!trimmedName) {
+      setEditTableError('El nombre de la mesa es obligatorio.')
+      return
+    }
+
+    const parsedCap = typeof editTableCapacity === 'number' ? editTableCapacity : parseInt(String(editTableCapacity), 10)
+    if (!Number.isFinite(parsedCap) || parsedCap < 1 || parsedCap > 30) {
+      setEditTableError('La capacidad máxima debe estar entre 1 y 30 sillas.')
+      return
+    }
+
+    if (parsedCap < editingTable.guests.length) {
+      setEditTableError(`Esta mesa tiene ${editingTable.guests.length} invitados sentados. Quita invitados antes de reducir la capacidad por debajo de ${editingTable.guests.length}.`)
+      return
+    }
+
+    const parsedNum = editTableNumber === '' ? null : Number(editTableNumber)
+    setIsSavingTable(true)
+    setEditTableError(null)
+
+    try {
+      const result = await updateTable(editingTable.id, {
+        name: trimmedName,
+        capacity: parsedCap,
+        number: parsedNum,
+        shape: editTableShape
+      })
+
+      if (!result.ok) {
+        setEditTableError(result.error || 'No se pudo actualizar la mesa.')
+        return
+      }
+
+      setEditingTable(null)
+    } catch (err) {
+      setEditTableError('Ocurrió un error al guardar los cambios. Intenta de nuevo.')
+    } finally {
+      setIsSavingTable(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!editingTable) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setEditingTable(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [editingTable])
 
   const handleAddTable = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!newTableName) return
+    if (!newTableName.trim()) return
     const num = newTableNumber !== '' ? newTableNumber : undefined
-    await createTable(newTableName, newTableCapacity, newTableShape, num)
+    const cap = typeof newTableCapacity === 'number' && newTableCapacity >= 1 ? newTableCapacity : 8
+    await createTable(newTableName.trim(), cap, newTableShape, num)
     setNewTableName('')
     if (typeof newTableNumber === 'number') setNewTableNumber(newTableNumber + 1)
     setShowAddMenu(false)
@@ -313,7 +675,7 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
   }
 
   const handleItemPointerDown = (e: React.PointerEvent<HTMLDivElement>, type: 'TABLE' | 'LAYOUT', id: number, currentX: number, currentY: number) => {
-    if ((e.target as HTMLElement).tagName === 'BUTTON' || (e.target as HTMLElement).tagName === 'SELECT' || (e.target as HTMLElement).closest('.context-menu')) {
+    if ((e.target as HTMLElement).closest('button, select, input, .context-menu')) {
       return
     }
     
@@ -530,38 +892,52 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
     <div ref={wrapperRef} className="flex flex-col h-[calc(100vh-64px)] w-full overflow-hidden bg-slate-950 text-slate-200 font-sans relative">
       
       {/* HEADER / TOP CONTROLS */}
-      <div className="absolute top-4 left-4 right-4 z-40 flex justify-between items-center pointer-events-none">
-        {/* Zoom Controls */}
-        <div className="flex gap-2 bg-slate-900/80 backdrop-blur-xl p-1.5 rounded-2xl shadow-2xl border border-white/10 pointer-events-auto">
-          <button onClick={handleFullscreenAndCenter} className="px-4 h-10 flex items-center justify-center bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/40 rounded-xl font-bold text-sm border border-indigo-500/20 transition-all">
+      <div className="absolute top-4 left-4 right-4 z-40 flex justify-between items-start gap-2 pointer-events-none">
+        {/* Zoom & Report Controls */}
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 bg-slate-900/80 backdrop-blur-xl p-1.5 rounded-2xl shadow-2xl border border-white/10 pointer-events-auto max-w-[calc(100%-150px)]">
+          <button onClick={handleFullscreenAndCenter} className="px-3 sm:px-4 h-10 flex items-center justify-center bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/40 rounded-xl font-bold text-xs sm:text-sm border border-indigo-500/20 transition-all">
             ⛶ Centrar
           </button>
-          <div className="w-px h-10 bg-white/10 mx-1"></div>
-          <button onClick={() => setZoom(z => Math.max(0.3, z - 0.1))} className="w-10 h-10 flex items-center justify-center hover:bg-white/10 rounded-xl font-bold text-xl transition-colors">-</button>
-          <span className="px-3 flex items-center justify-center text-sm font-semibold">{Math.round(zoom * 100)}%</span>
-          <button onClick={() => setZoom(z => Math.min(2, z + 0.1))} className="w-10 h-10 flex items-center justify-center hover:bg-white/10 rounded-xl font-bold text-xl transition-colors">+</button>
-          <div className="w-px h-10 bg-white/10 mx-1"></div>
+          <div className="w-px h-8 bg-white/10 mx-0.5 hidden sm:block"></div>
+          <button onClick={() => setZoom(z => Math.max(0.3, z - 0.1))} className="w-9 h-10 flex items-center justify-center hover:bg-white/10 rounded-xl font-bold text-xl transition-colors">-</button>
+          <span className="px-1.5 sm:px-2.5 flex items-center justify-center text-xs sm:text-sm font-semibold">{Math.round(zoom * 100)}%</span>
+          <button onClick={() => setZoom(z => Math.min(2, z + 0.1))} className="w-9 h-10 flex items-center justify-center hover:bg-white/10 rounded-xl font-bold text-xl transition-colors">+</button>
+          <div className="w-px h-8 bg-white/10 mx-0.5 hidden sm:block"></div>
           <button 
             onClick={() => setIsLightMode(!isLightMode)} 
-            className="w-10 h-10 flex items-center justify-center hover:bg-white/10 rounded-xl text-lg transition-colors"
+            className="w-9 h-10 flex items-center justify-center hover:bg-white/10 rounded-xl text-lg transition-colors"
             title="Alternar Modo Claro/Oscuro"
           >
             {isLightMode ? '🌙' : '☀️'}
           </button>
-          <div className="w-px h-10 bg-white/10 mx-1"></div>
+          <div className="w-px h-8 bg-white/10 mx-0.5"></div>
           <button 
             onClick={handleExportMapPDF} 
-            className="px-4 h-10 flex items-center justify-center hover:bg-white/10 rounded-xl font-bold text-sm transition-colors text-slate-300"
-            title="Generar PDF del Croquis"
+            className="px-3 h-10 flex items-center justify-center gap-1.5 hover:bg-white/10 rounded-xl font-bold text-xs sm:text-sm transition-colors text-slate-300"
+            title="Generar PDF del Croquis del Salón"
           >
-            🖨️ PDF
+            🗺️ <span className="hidden md:inline">Croquis</span>
+          </button>
+          <button 
+            onClick={handleExportPDF} 
+            className="px-3 h-10 flex items-center justify-center gap-1.5 bg-purple-500/20 hover:bg-purple-500/35 text-purple-200 border border-purple-500/25 rounded-xl font-bold text-xs sm:text-sm transition-colors"
+            title="Reporte PDF de Invitados Clasificados por Mesa"
+          >
+            📄 PDF Mesas
+          </button>
+          <button 
+            onClick={handleExportExcel} 
+            className="px-3 h-10 flex items-center justify-center gap-1.5 bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 border border-emerald-500/25 rounded-xl font-bold text-xs sm:text-sm transition-colors"
+            title="Reporte Excel de Invitados Clasificados por Mesa"
+          >
+            📊 Excel Mesas
           </button>
         </div>
 
         {/* Guest Drawer Toggle */}
         <button 
           onClick={() => setIsDrawerOpen(!isDrawerOpen)}
-          className={`pointer-events-auto flex items-center gap-2 px-5 h-12 rounded-2xl shadow-2xl border border-white/10 backdrop-blur-xl transition-all font-semibold text-sm
+          className={`pointer-events-auto flex items-center gap-2 px-4 sm:px-5 h-12 rounded-2xl shadow-2xl border border-white/10 backdrop-blur-xl transition-all font-semibold text-sm shrink-0
             ${isDrawerOpen ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-900/80 hover:bg-slate-800 text-slate-200'}`}
         >
           👥 Invitados {unassignedGuests.length > 0 && <span className="bg-rose-500 text-white px-2 py-0.5 rounded-full text-xs">{unassignedGuests.length}</span>}
@@ -592,8 +968,8 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
                   <label className="text-xs text-slate-400 mb-1.5 block ml-1">Sillas</label>
                   <input 
                     type="number" value={newTableCapacity}
-                    onChange={e => setNewTableCapacity(parseInt(e.target.value))}
-                    min="1" max="20" className="bg-black/50 border border-white/10 p-2.5 rounded-xl w-full text-white outline-none focus:ring-2 focus:ring-indigo-500 transition-all text-sm" 
+                    onChange={e => setNewTableCapacity(e.target.value === '' ? '' : parseInt(e.target.value))}
+                    min="1" max="30" required className="bg-black/50 border border-white/10 p-2.5 rounded-xl w-full text-white outline-none focus:ring-2 focus:ring-indigo-500 transition-all text-sm" 
                   />
                 </div>
                 <div className="flex-1">
@@ -638,10 +1014,16 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
           <button onClick={() => setIsDrawerOpen(false)} className="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center transition-colors">×</button>
         </div>
         
-        <div className="p-4 border-b border-white/5">
-          <button onClick={handleExportPDF} className="w-full bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-200 p-3 rounded-xl text-sm font-semibold transition-all flex items-center justify-center gap-2">
-            📄 Exportar PDF
-          </button>
+        <div className="p-4 border-b border-white/5 space-y-2">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Reportes por Mesa</p>
+          <div className="grid grid-cols-2 gap-2">
+            <button onClick={handleExportPDF} className="bg-purple-600/25 hover:bg-purple-600/40 border border-purple-500/30 text-purple-200 p-2.5 rounded-xl text-xs font-semibold transition-all flex items-center justify-center gap-1.5">
+              📄 PDF
+            </button>
+            <button onClick={handleExportExcel} className="bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/30 text-emerald-300 p-2.5 rounded-xl text-xs font-semibold transition-all flex items-center justify-center gap-1.5">
+              📊 Excel
+            </button>
+          </div>
         </div>
 
         <div className="p-4 flex-1 flex flex-col min-h-0">
@@ -757,7 +1139,7 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
                   `}
                 >
                   <div className="text-center w-full pointer-events-none flex flex-col items-center">
-                    {table.number && <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full mb-1 ${isLightMode ? 'bg-slate-200 text-slate-700' : 'bg-slate-700 text-white'}`} style={{ transform: `rotate(${-rot}deg)`}}>#{table.number}</span>}
+                    {table.number !== null && table.number !== undefined && <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full mb-1 ${isLightMode ? 'bg-slate-200 text-slate-700' : 'bg-slate-700 text-white'}`} style={{ transform: `rotate(${-rot}deg)`}}>#{table.number}</span>}
                     <h3 className={`font-bold text-xs truncate max-w-[80%] ${isLightMode ? 'text-slate-800' : 'text-slate-200'}`} style={{ transform: `rotate(${-rot}deg)`}}>
                       {table.name}
                     </h3>
@@ -821,6 +1203,20 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
                         ↻
                       </button>
                     )}
+
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        openEditTableModal(table)
+                      }}
+                      className="w-8 h-8 bg-indigo-500/20 hover:bg-indigo-500/40 text-indigo-300 rounded-xl flex items-center justify-center transition-colors"
+                      title="Editar Mesa (Número, Nombre, Capacidad, Forma)"
+                    >
+                      <svg xmlns="http://www.w3.org/2000/svg" className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M12 20h9" />
+                        <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+                      </svg>
+                    </button>
 
                     <div className="w-px h-6 bg-white/10 mx-1"></div>
 
@@ -917,6 +1313,149 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
         </div>
       </div>
       
+      {/* EDIT TABLE MODAL */}
+      {editingTable && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150"
+          onClick={() => setEditingTable(null)}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div
+            className="w-full max-w-md bg-slate-900/95 border border-white/15 rounded-3xl shadow-2xl p-6 text-slate-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between border-b border-white/10 pb-4 mb-5">
+              <div>
+                <h3 className="text-xl font-bold text-white flex items-center gap-2">
+                  <span>Editar Mesa</span>
+                  {editingTable.number !== null && editingTable.number !== undefined && (
+                    <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                      #{editingTable.number}
+                    </span>
+                  )}
+                </h3>
+                <p className="text-xs text-slate-400 mt-1">
+                  Invitados sentados actualmente: <strong className="text-slate-200">{editingTable.guests.length}</strong> de {editingTable.capacity}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingTable(null)}
+                className="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center text-slate-400 hover:text-white text-xl transition-colors"
+                aria-label="Cerrar"
+              >
+                ×
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveTableEdit} className="space-y-4">
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="text-xs font-medium text-slate-400 mb-1.5 block ml-1">N° de Mesa</label>
+                  <input
+                    type="number"
+                    placeholder="Ej: 4"
+                    value={editTableNumber}
+                    onChange={(e) => setEditTableNumber(e.target.value === '' ? '' : parseInt(e.target.value, 10))}
+                    className="bg-black/50 border border-white/10 p-3 rounded-xl text-white outline-none focus:ring-2 focus:ring-indigo-500 w-full transition-all placeholder-slate-500 text-sm"
+                  />
+                </div>
+                <div className="col-span-2">
+                  <label className="text-xs font-medium text-slate-400 mb-1.5 block ml-1">Nombre de la Mesa</label>
+                  <input
+                    type="text"
+                    placeholder="Ej: Familia Novio"
+                    value={editTableName}
+                    onChange={(e) => setEditTableName(e.target.value)}
+                    required
+                    className="bg-black/50 border border-white/10 p-3 rounded-xl text-white outline-none focus:ring-2 focus:ring-indigo-500 w-full transition-all placeholder-slate-500 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-medium text-slate-400 mb-1.5 block ml-1">Máx. Invitados (Sillas)</label>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const minCap = Math.max(1, editingTable.guests.length)
+                        const current = typeof editTableCapacity === 'number' ? editTableCapacity : minCap
+                        setEditTableCapacity(Math.max(minCap, current - 1))
+                      }}
+                      className="w-10 h-11 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white font-bold text-lg flex items-center justify-center transition-colors shrink-0"
+                    >
+                      -
+                    </button>
+                    <input
+                      type="number"
+                      min={Math.max(1, editingTable.guests.length)}
+                      max={30}
+                      required
+                      value={editTableCapacity}
+                      onChange={(e) => setEditTableCapacity(e.target.value === '' ? '' : parseInt(e.target.value, 10))}
+                      className="bg-black/50 border border-white/10 p-2.5 rounded-xl w-full text-center text-white font-bold outline-none focus:ring-2 focus:ring-indigo-500 transition-all text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const current = typeof editTableCapacity === 'number' ? editTableCapacity : editingTable.capacity
+                        setEditTableCapacity(Math.min(30, current + 1))
+                      }}
+                      className="w-10 h-11 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white font-bold text-lg flex items-center justify-center transition-colors shrink-0"
+                    >
+                      +
+                    </button>
+                  </div>
+                  {editingTable.guests.length > 0 && (
+                    <p className="text-[11px] text-slate-400 mt-1 ml-1">
+                      Mínimo {editingTable.guests.length} (ya sentados)
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="text-xs font-medium text-slate-400 mb-1.5 block ml-1">Forma</label>
+                  <select
+                    value={editTableShape}
+                    onChange={(e) => setEditTableShape(e.target.value)}
+                    className="bg-black/50 border border-white/10 p-3 rounded-xl w-full text-white outline-none focus:ring-2 focus:ring-indigo-500 transition-all text-sm [&>option]:bg-slate-900"
+                  >
+                    <option value="ROUND">Redonda</option>
+                    <option value="SQUARE">Cuadrada</option>
+                    <option value="RECTANGULAR">Rectangular</option>
+                  </select>
+                </div>
+              </div>
+
+              {editTableError && (
+                <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-medium">
+                  {editTableError}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setEditingTable(null)}
+                  className="px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 text-sm font-medium transition-colors"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingTable}
+                  className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-semibold shadow-lg transition-all"
+                >
+                  {isSavingTable ? 'Guardando...' : 'Guardar Cambios'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Global styles for custom scrollbar within this module */}
       <style dangerouslySetInnerHTML={{__html: `
         .custom-scrollbar::-webkit-scrollbar {
