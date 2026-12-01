@@ -308,67 +308,71 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
       .sort((a, b) => a.name.localeCompare(b.name, 'es'))
 
     // =========================================================================
-    // PÁGINA 1: CROQUIS VISUAL INTERACTIVO DEL SALÓN
+    // PÁGINA 1: CROQUIS VISUAL INTERACTIVO (IDÉNTICO AL DISEÑO EN MADERA)
     // =========================================================================
 
-    // Banda superior de encabezado + KPIs
-    doc.setFillColor(248, 245, 252)
-    doc.setDrawColor(216, 205, 228)
-    doc.setLineWidth(0.35)
-    doc.roundedRect(10, 6, 277, 16.5, 2.5, 2.5, 'FD')
+    // Fondo completo oscuro elegante (slate-950 #020617) igual que el plano interactivo
+    doc.setFillColor(2, 6, 23)
+    doc.rect(0, 0, pdfW, pdfH, 'F')
 
-    // Acento vertical izquierdo
-    doc.setFillColor(116, 69, 112)
-    doc.roundedRect(10, 6, 2.5, 16.5, 1.2, 1.2, 'F')
+    // Banda superior oscura de encabezado + KPIs
+    doc.setFillColor(15, 23, 42)
+    doc.setDrawColor(51, 65, 85)
+    doc.setLineWidth(0.35)
+    doc.roundedRect(8, 5, 281, 16.5, 2.5, 2.5, 'FD')
+
+    // Acento vertical madera/dorado a la izquierda
+    doc.setFillColor(180, 118, 62)
+    doc.roundedRect(8, 5, 2.5, 16.5, 1.2, 1.2, 'F')
 
     const kpiW = 28.5
     const kpiGap = 2.2
-    const kpiStartX = 287 - 3 - (4 * kpiW + 3 * kpiGap)
-    const headerTitleMaxW = kpiStartX - 19
+    const kpiStartX = 289 - 3 - (4 * kpiW + 3 * kpiGap)
+    const headerTitleMaxW = kpiStartX - 18
 
-    doc.setTextColor(116, 69, 112)
-    doc.text(fitText('BODA MARITERE & OMAR - Croquis Interactivo de Mesas', headerTitleMaxW, 12.5, 'bold'), 16, 13)
+    doc.setTextColor(254, 243, 199)
+    doc.text(fitText('BODA MARITERE & OMAR  -  Croquis Interactivo de Mesas', headerTitleMaxW, 12.5, 'bold'), 14, 11.8)
 
-    doc.setTextColor(100, 116, 139)
+    doc.setTextColor(148, 163, 184)
     doc.text(
-      fitText(`Generado el ${todayStr}  |  Haz clic en cualquier mesa del plano para ver sus invitados`, headerTitleMaxW, 7.3, 'normal'),
-      16,
-      18.8
+      fitText(`Generado el ${todayStr}  |  Haz clic en cualquier mesa del plano para ver sus invitados`, headerTitleMaxW, 7.2, 'normal'),
+      14,
+      17.6
     )
 
-    // 4 Tarjetas KPI compactas a la derecha del encabezado
+    // 4 Tarjetas KPI compactas en modo oscuro a la derecha del encabezado
     const kpis: { title: string; value: string; sub: string; bg: [number, number, number]; border: [number, number, number]; accent: [number, number, number] }[] = [
       {
         title: 'MESAS',
         value: `${totalTables}`,
         sub: `${fullTablesCount} llenas`,
-        bg: [255, 255, 255],
-        border: [203, 213, 225],
-        accent: [71, 85, 105]
+        bg: [30, 41, 59],
+        border: [71, 85, 105],
+        accent: [226, 232, 240]
       },
       {
         title: 'OCUPADOS',
         value: `${totalSeated}/${totalCapacity}`,
         sub: `${occupancyPct}% ocupado`,
-        bg: [236, 253, 245],
-        border: [167, 243, 208],
-        accent: [5, 150, 105]
+        bg: [6, 78, 59],
+        border: [16, 185, 129],
+        accent: [110, 231, 183]
       },
       {
         title: 'DISPONIBLES',
         value: `${totalAvailable}`,
         sub: 'lugares libres',
-        bg: [255, 251, 235],
-        border: [253, 230, 138],
-        accent: [180, 83, 9]
+        bg: [69, 26, 3],
+        border: [217, 119, 6],
+        accent: [252, 211, 77]
       },
       {
         title: 'SIN MESA',
         value: `${unassignedConfirmed.length}`,
         sub: unassignedConfirmed.length === 0 ? 'todo asignado' : 'por asignar',
-        bg: unassignedConfirmed.length > 0 ? [254, 242, 242] : [236, 253, 245],
-        border: unassignedConfirmed.length > 0 ? [254, 202, 202] : [167, 243, 208],
-        accent: unassignedConfirmed.length > 0 ? [185, 28, 28] : [5, 150, 105]
+        bg: unassignedConfirmed.length > 0 ? [69, 10, 10] : [6, 78, 59],
+        border: unassignedConfirmed.length > 0 ? [225, 29, 72] : [16, 185, 129],
+        accent: unassignedConfirmed.length > 0 ? [253, 164, 175] : [110, 231, 183]
       }
     ]
 
@@ -377,319 +381,526 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
       doc.setFillColor(k.bg[0], k.bg[1], k.bg[2])
       doc.setDrawColor(k.border[0], k.border[1], k.border[2])
       doc.setLineWidth(0.3)
-      doc.roundedRect(kx, 8, kpiW, 12.5, 1.8, 1.8, 'FD')
+      doc.roundedRect(kx, 7, kpiW, 12.5, 1.8, 1.8, 'FD')
 
       doc.setFont('helvetica', 'bold')
-      doc.setFontSize(5.5)
-      doc.setTextColor(100, 116, 139)
-      doc.text(k.title, kx + kpiW / 2, 11, { align: 'center' })
+      doc.setFontSize(5.4)
+      doc.setTextColor(148, 163, 184)
+      doc.text(k.title, kx + kpiW / 2, 10, { align: 'center' })
 
-      doc.setFontSize(9)
+      doc.setFontSize(8.8)
       doc.setTextColor(k.accent[0], k.accent[1], k.accent[2])
-      doc.text(k.value, kx + kpiW / 2, 15.5, { align: 'center' })
+      doc.text(k.value, kx + kpiW / 2, 14.5, { align: 'center' })
 
       doc.setFont('helvetica', 'normal')
-      doc.setFontSize(5.5)
-      doc.setTextColor(100, 116, 139)
-      doc.text(k.sub, kx + kpiW / 2, 19, { align: 'center' })
+      doc.setFontSize(5.4)
+      doc.setTextColor(203, 213, 225)
+      doc.text(k.sub, kx + kpiW / 2, 18, { align: 'center' })
     })
 
-    // Marco arquitectónico del plano
-    const frameX = 10
-    const frameY = 24.5
-    const frameW = 277
-    const frameH = 161.5
+    // Área del plano interactivo en PDF mm
+    const frameX = 8
+    const frameY = 23.5
+    const frameW = 281
+    const frameH = 163.5
 
-    doc.setFillColor(252, 252, 254)
-    doc.setDrawColor(216, 222, 233)
-    doc.setLineWidth(0.4)
-    doc.roundedRect(frameX, frameY, frameW, frameH, 2.5, 2.5, 'FD')
-
-    // Cuadrícula arquitectónica sutil dentro del plano
-    doc.setDrawColor(241, 245, 249)
-    doc.setLineWidth(0.18)
-    for (let gx = frameX + 12; gx < frameX + frameW; gx += 12) {
-      doc.line(gx, frameY + 1, gx, frameY + frameH - 1)
-    }
-    for (let gy = frameY + 12; gy < frameY + frameH; gy += 12) {
-      doc.line(frameX + 1, gy, frameX + frameW - 1, gy)
-    }
-
-    const innerMargin = 4
+    const innerMargin = 3.5
     const usableW = frameW - innerMargin * 2
     const usableH = frameH - innerMargin * 2
     const scale = Math.min(usableW / mapWidth, usableH / mapHeight)
-    const offsetX = frameX + innerMargin + (usableW - mapWidth * scale) / 2
-    const offsetY = frameY + innerMargin + (usableH - mapHeight * scale) / 2
+    const localOffsetX = innerMargin + (usableW - mapWidth * scale) / 2
+    const localOffsetY = innerMargin + (usableH - mapHeight * scale) / 2
 
-    // 1) Dibujar elementos del salón ordenados (ROOM_AREA al fondo, luego STAGE y DANCE_FLOOR)
     const orderedLayout = [...layoutToDraw].sort((a, b) => {
       const rank = (t: string) => (t === 'ROOM_AREA' ? 0 : 1)
       return rank(a.data.type) - rank(b.data.type)
     })
 
-    orderedLayout.forEach(el => {
-      const l = el.data
-      const px = offsetX + (el.x - minX) * scale
-      const py = offsetY + (el.y - minY) * scale
-      const pw = el.w * scale
-      const ph = el.h * scale
-      const isRotated90 = (el.r % 180) !== 0
-      const drawW = isRotated90 ? ph : pw
-      const drawH = isRotated90 ? pw : ph
-      const cx = px + pw / 2
-      const cy = py + ph / 2
+    // Renderizar el plano en un Canvas de alta resolución (~254 DPI) con textura de madera, sillas con respaldo y estilo oscuro idéntico al editor
+    const dpiScale = 10 // 10 px/mm => 2810 x 1635 px
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.round(frameW * dpiScale)
+    canvas.height = Math.round(frameH * dpiScale)
+    const ctx = canvas.getContext('2d')
 
-      if (l.type === 'ROOM_AREA') {
-        doc.setDrawColor(16, 185, 129)
-        doc.setFillColor(240, 253, 244)
-        doc.setLineWidth(0.5)
-        doc.setLineDashPattern([2.2, 1.6], 0)
-        doc.roundedRect(cx - drawW / 2, cy - drawH / 2, drawW, drawH, 3, 3, 'FD')
-        doc.setLineDashPattern([], 0)
-
-        doc.setTextColor(16, 185, 129)
-        const roomLabel = fitText(l.name.toUpperCase(), Math.max(12, drawW - 6), 7.5, 'bold')
-        doc.text(roomLabel, cx, cy - drawH / 2 + 4.5, { align: 'center', baseline: 'middle' })
-      } else {
-        if (l.type === 'DANCE_FLOOR') {
-          doc.setDrawColor(99, 102, 241)
-          doc.setFillColor(238, 242, 255)
-        } else {
-          doc.setDrawColor(147, 51, 234)
-          doc.setFillColor(245, 243, 255)
-        }
-        doc.setLineWidth(0.55)
-        doc.roundedRect(cx - drawW / 2, cy - drawH / 2, drawW, drawH, 2.5, 2.5, 'FD')
-
-        doc.setTextColor(l.type === 'DANCE_FLOOR' ? 67 : 107, l.type === 'DANCE_FLOOR' ? 56 : 33, l.type === 'DANCE_FLOOR' ? 202 : 168)
-        const elFontSize = Math.max(6.5, Math.min(9.5, Math.min(drawW, drawH) * 0.3))
-        const label = fitText(l.name.toUpperCase(), Math.max(8, drawW - 4), elFontSize, 'bold')
-        doc.text(label, cx, cy, { align: 'center', baseline: 'middle' })
-      }
-    })
-
-    // 2) Dibujar cada mesa con sus SILLAS OCUPADAS / DISPONIBLES y estado visual
     const tableLinkRects: { tableId: number; x: number; y: number; w: number; h: number }[] = []
 
-    tablesToDraw.forEach(el => {
-      const t = el.data
-      const px = offsetX + (el.x - minX) * scale
-      const py = offsetY + (el.y - minY) * scale
-      const pw = el.w * scale
-      const ph = el.h * scale
-      const isRotated90 = (el.r % 180) !== 0
-      const drawW = isRotated90 ? ph : pw
-      const drawH = isRotated90 ? pw : ph
-      const cx = px + pw / 2
-      const cy = py + ph / 2
+    const drawRoundedRectPath = (c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) => {
+      const radius = Math.min(r, w / 2, h / 2)
+      c.beginPath()
+      c.moveTo(x + radius, y)
+      c.arcTo(x + w, y, x + w, y + h, radius)
+      c.arcTo(x + w, y + h, x, y + h, radius)
+      c.arcTo(x, y + h, x, y, radius)
+      c.arcTo(x, y, x + w, y, radius)
+      c.closePath()
+    }
 
-      const seatedCount = t.guests.length
-      const geom = getTableGeometry(t.shape, t.capacity, seatedCount)
-      const palette = getTableStatusPalette(seatedCount, t.capacity)
-
-      // Usar la misma geometría exacta y alineada que el plano interactivo (respetando forma, tamaño y rotación)
-      const rad = ((el.r || 0) * Math.PI) / 180
-      const cosR = Math.cos(rad)
-      const sinR = Math.sin(rad)
-
-      const seatCoords: { x: number; y: number; guest?: Guest }[] = geom.seats.map((s, i) => {
-        const dx = s.x - geom.width / 2
-        const dy = s.y - geom.height / 2
-        const rotDx = dx * cosR - dy * sinR
-        const rotDy = dx * sinR + dy * cosR
-        return {
-          x: cx + rotDx * scale,
-          y: cy + rotDy * scale,
-          guest: t.guests[i]
-        }
-      })
-
-      // Radio óptimo de silla basado en la separación real entre sillas para que nunca se encimen ni monten la mesa
-      let minSeatDist = 999
-      if (seatCoords.length > 1) {
-        for (let i = 0; i < seatCoords.length; i++) {
-          for (let j = i + 1; j < seatCoords.length; j++) {
-            const dist = Math.hypot(seatCoords[j].x - seatCoords[i].x, seatCoords[j].y - seatCoords[i].y)
-            if (dist < minSeatDist) minSeatDist = dist
-          }
-        }
+    const fitCanvasText = (c: CanvasRenderingContext2D, text: string, maxW: number) => {
+      if (c.measureText(text).width <= maxW) return text
+      let trimmed = text
+      while (trimmed.length > 1 && c.measureText(`${trimmed}...`).width > maxW) {
+        trimmed = trimmed.slice(0, -1)
       }
-      const seatRadius = Math.max(1.05, Math.min(2.35, minSeatDist * 0.42, (SEAT_RADIUS - 0.5) * scale))
+      return `${trimmed}...`
+    }
 
-      // Sombra sutil de la mesa
-      doc.setFillColor(226, 232, 240)
-      if (t.shape === 'ROUND') {
-        doc.ellipse(cx + 0.45, cy + 0.55, drawW / 2, drawH / 2, 'F')
-      } else {
-        doc.roundedRect(cx - drawW / 2 + 0.45, cy - drawH / 2 + 0.55, drawW, drawH, 2.4, 2.4, 'F')
+    if (ctx) {
+      ctx.scale(dpiScale, dpiScale)
+
+      // 1) Fondo slate-950 y cuadrícula arquitectónica sutil igual al plano en vivo
+      drawRoundedRectPath(ctx, 0, 0, frameW, frameH, 2.5)
+      ctx.fillStyle = '#020617'
+      ctx.fill()
+      ctx.save()
+      ctx.clip()
+
+      // Resplandores ambientales sutiles como en la página del plano
+      const glow1 = ctx.createRadialGradient(frameW * 0.85, frameH * 0.12, 4, frameW * 0.85, frameH * 0.12, 95)
+      glow1.addColorStop(0, 'rgba(79, 70, 229, 0.12)')
+      glow1.addColorStop(1, 'rgba(2, 6, 23, 0)')
+      ctx.fillStyle = glow1
+      ctx.fillRect(0, 0, frameW, frameH)
+
+      const glow2 = ctx.createRadialGradient(frameW * 0.15, frameH * 0.88, 4, frameW * 0.15, frameH * 0.88, 95)
+      glow2.addColorStop(0, 'rgba(147, 51, 234, 0.1)')
+      glow2.addColorStop(1, 'rgba(2, 6, 23, 0)')
+      ctx.fillStyle = glow2
+      ctx.fillRect(0, 0, frameW, frameH)
+
+      // Cuadrícula sutil de 10mm
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.035)'
+      ctx.lineWidth = 0.2
+      for (let gx = 10; gx < frameW; gx += 10) {
+        ctx.beginPath()
+        ctx.moveTo(gx, 0)
+        ctx.lineTo(gx, frameH)
+        ctx.stroke()
+      }
+      for (let gy = 10; gy < frameH; gy += 10) {
+        ctx.beginPath()
+        ctx.moveTo(0, gy)
+        ctx.lineTo(frameW, gy)
+        ctx.stroke()
       }
 
-      // Dibujar cada silla individual
-      seatCoords.forEach(s => {
-        if (s.guest) {
-          const isMale = s.guest.gender === 'M'
-          if (isMale) {
-            doc.setFillColor(79, 70, 229) // Índigo (Hombre)
-            doc.setDrawColor(55, 48, 163)
-          } else {
-            doc.setFillColor(219, 39, 119) // Rosa (Mujer)
-            doc.setDrawColor(157, 23, 77)
-          }
-          doc.setLineWidth(0.25)
-          doc.ellipse(s.x, s.y, seatRadius, seatRadius, 'FD')
+      // 2) Elementos del salón (Salón, Escenario, Pista) idénticos al plano oscuro
+      orderedLayout.forEach(el => {
+        const l = el.data
+        const px = localOffsetX + (el.x - minX) * scale
+        const py = localOffsetY + (el.y - minY) * scale
+        const pw = el.w * scale
+        const ph = el.h * scale
+        const isRotated90 = (el.r % 180) !== 0
+        const drawW = isRotated90 ? ph : pw
+        const drawH = isRotated90 ? pw : ph
+        const cx = px + pw / 2
+        const cy = py + ph / 2
 
-          if (seatRadius >= 1.35) {
-            doc.setFont('helvetica', 'bold')
-            doc.setFontSize(Math.max(3.6, Math.min(5.2, seatRadius * 2.1)))
-            doc.setTextColor(255, 255, 255)
-            doc.text(isMale ? 'H' : 'M', s.x, s.y + 0.15, { align: 'center', baseline: 'middle' })
-          }
+        ctx.save()
+        if (l.type === 'ROOM_AREA') {
+          drawRoundedRectPath(ctx, cx - drawW / 2, cy - drawH / 2, drawW, drawH, 3.2)
+          ctx.fillStyle = 'rgba(16, 185, 129, 0.05)'
+          ctx.fill()
+          ctx.setLineDash([2.2, 1.5])
+          ctx.strokeStyle = 'rgba(16, 185, 129, 0.42)'
+          ctx.lineWidth = 0.55
+          ctx.stroke()
+          ctx.setLineDash([])
+
+          ctx.font = 'bold 3.2px "Segoe UI", Arial, sans-serif'
+          ctx.fillStyle = 'rgba(16, 185, 129, 0.55)'
+          ctx.textAlign = 'center'
+          ctx.textBaseline = 'middle'
+          ctx.fillText(fitCanvasText(ctx, l.name.toUpperCase(), Math.max(10, drawW - 6)), cx, cy - drawH / 2 + 4.5)
         } else {
-          // Silla vacía / disponible
-          doc.setFillColor(255, 255, 255)
-          doc.setDrawColor(148, 163, 184)
-          doc.setLineWidth(0.28)
-          doc.setLineDashPattern([0.8, 0.55], 0)
-          doc.ellipse(s.x, s.y, seatRadius, seatRadius, 'FD')
-          doc.setLineDashPattern([], 0)
+          drawRoundedRectPath(ctx, cx - drawW / 2, cy - drawH / 2, drawW, drawH, 3.0)
+          if (l.type === 'DANCE_FLOOR') {
+            ctx.fillStyle = 'rgba(99, 102, 241, 0.14)'
+            ctx.strokeStyle = 'rgba(99, 102, 241, 0.58)'
+          } else {
+            ctx.fillStyle = 'rgba(168, 85, 247, 0.14)'
+            ctx.strokeStyle = 'rgba(168, 85, 247, 0.58)'
+          }
+          ctx.lineWidth = 0.48
+          ctx.fill()
+          ctx.stroke()
+
+          const fontSize = Math.max(2.3, Math.min(3.5, Math.min(drawW, drawH) * 0.24))
+          ctx.font = `700 ${fontSize}px "Segoe UI", Arial, sans-serif`
+          ctx.fillStyle = l.type === 'DANCE_FLOOR' ? '#818cf8' : '#c084fc'
+          ctx.textAlign = 'center'
+          ctx.textBaseline = 'middle'
+          const spacedLabel = l.name.toUpperCase().split('').join(' ')
+          const chosenLabel = ctx.measureText(spacedLabel).width <= drawW - 3.5 ? spacedLabel : l.name.toUpperCase()
+          ctx.fillText(fitCanvasText(ctx, chosenLabel, Math.max(8, drawW - 3.5)), cx, cy)
         }
+        ctx.restore()
       })
 
-      // Superficie de la mesa coloreada según estado de ocupación
-      doc.setFillColor(palette.fill[0], palette.fill[1], palette.fill[2])
-      doc.setDrawColor(palette.border[0], palette.border[1], palette.border[2])
-      doc.setLineWidth(0.55)
-      if (t.shape === 'ROUND') {
-        doc.ellipse(cx, cy, drawW / 2, drawH / 2, 'FD')
-      } else {
-        doc.roundedRect(cx - drawW / 2, cy - drawH / 2, drawW, drawH, 2.4, 2.4, 'FD')
-      }
+      // 3) Mesas en madera realista + sillas con respaldo curvo de madera + avatares + etiquetas
+      tablesToDraw.forEach(el => {
+        const t = el.data
+        const px = localOffsetX + (el.x - minX) * scale
+        const py = localOffsetY + (el.y - minY) * scale
+        const pw = el.w * scale
+        const ph = el.h * scale
+        const isRotated90 = (el.r % 180) !== 0
+        const drawW = isRotated90 ? ph : pw
+        const drawH = isRotated90 ? pw : ph
+        const cx = px + pw / 2
+        const cy = py + ph / 2
 
-      // Textos internos perfectamente ajustados al ancho real de la mesa
-      const minDim = Math.min(drawW, drawH)
-      const innerSafeW = Math.max(6, t.shape === 'ROUND' ? drawW * 0.74 : drawW * 0.86)
-      const hasNumber = t.number !== null && t.number !== undefined
+        const seatedCount = t.guests.length
+        const geom = getTableGeometry(t.shape, t.capacity, seatedCount)
+        const isFull = seatedCount >= t.capacity && t.capacity > 0
+        const hasGuests = seatedCount > 0
 
-      const numFont = Math.max(5.5, Math.min(8.5, minDim * 0.34))
-      const nameFont = Math.max(4.4, Math.min(6.4, minDim * 0.24))
-      const pillFont = Math.max(4.3, Math.min(5.8, minDim * 0.22))
+        const rad = ((el.r || 0) * Math.PI) / 180
+        const cosR = Math.cos(rad)
+        const sinR = Math.sin(rad)
 
-      const lineSpacing = Math.max(2.6, Math.min(4.2, drawH * 0.24))
+        const seatCoords = geom.seats.map((s, i) => {
+          const dx = s.x - geom.width / 2
+          const dy = s.y - geom.height / 2
+          const rotDx = dx * cosR - dy * sinR
+          const rotDy = dx * sinR + dy * cosR
+          return {
+            x: cx + rotDx * scale,
+            y: cy + rotDy * scale,
+            outwardDeg: (el.r || 0) + s.outwardDeg,
+            guest: t.guests[i]
+          }
+        })
 
-      if (hasNumber) {
-        doc.setFont('helvetica', 'bold')
-        doc.setFontSize(numFont)
-        doc.setTextColor(30, 41, 59)
-        doc.text(`#${t.number}`, cx, cy - lineSpacing, { align: 'center', baseline: 'middle' })
+        let minSeatDist = 999
+        if (seatCoords.length > 1) {
+          for (let i = 0; i < seatCoords.length; i++) {
+            for (let j = i + 1; j < seatCoords.length; j++) {
+              const dist = Math.hypot(seatCoords[j].x - seatCoords[i].x, seatCoords[j].y - seatCoords[i].y)
+              if (dist < minSeatDist) minSeatDist = dist
+            }
+          }
+        }
+        const seatR = Math.max(1.15, Math.min(2.4, minSeatDist * 0.42, (SEAT_RADIUS - 0.3) * scale))
 
-        doc.setTextColor(71, 85, 105)
-        const fittedName = fitText(t.name, innerSafeW, nameFont, 'normal')
-        doc.text(fittedName, cx, cy, { align: 'center', baseline: 'middle' })
-      } else {
-        doc.setTextColor(30, 41, 59)
-        const fittedName = fitText(t.name, innerSafeW, nameFont + 0.5, 'bold')
-        doc.text(fittedName, cx, cy - lineSpacing * 0.55, { align: 'center', baseline: 'middle' })
-      }
+        // 3a) Dibujar cada silla (respaldo curvo de madera + cojín + avatar)
+        seatCoords.forEach(s => {
+          ctx.save()
+          ctx.translate(s.x, s.y)
+          const chairRad = (s.outwardDeg * Math.PI) / 180
+          ctx.rotate(chairRad)
 
-      // Píldora de ocupación (ej. 8/10 o 14/14)
-      const occText = `${seatedCount}/${t.capacity}`
-      doc.setFont('helvetica', 'bold')
-      doc.setFontSize(pillFont)
-      const pillW = Math.min(innerSafeW, Math.max(7.5, doc.getTextWidth(occText) + 2.8))
-      const pillH = Math.max(2.8, Math.min(4.0, pillFont * 0.65))
-      const pillY = cy + lineSpacing - pillH / 2 + 0.2
+          // Respaldo curvo en madera mirando hacia afuera de la mesa
+          const backW = seatR * 1.65
+          const backH = Math.max(0.55, seatR * 0.42)
+          const backX = -backW / 2
+          const backY = -seatR - backH * 0.65
+          ctx.save()
+          ctx.shadowColor = 'rgba(0,0,0,0.55)'
+          ctx.shadowBlur = 0.6
+          drawRoundedRectPath(ctx, backX, backY, backW, backH, backH * 0.85)
+          const backGrad = ctx.createLinearGradient(0, backY, 0, backY + backH)
+          backGrad.addColorStop(0, '#b37b4b')
+          backGrad.addColorStop(1, '#5a3317')
+          ctx.fillStyle = backGrad
+          ctx.fill()
+          ctx.strokeStyle = 'rgba(255, 224, 180, 0.42)'
+          ctx.lineWidth = 0.16
+          ctx.stroke()
+          ctx.restore()
 
-      doc.setFillColor(palette.pill[0], palette.pill[1], palette.pill[2])
-      doc.roundedRect(cx - pillW / 2, pillY, pillW, pillH, pillH / 2, pillH / 2, 'F')
-      doc.setTextColor(255, 255, 255)
-      doc.text(occText, cx, pillY + pillH / 2 + 0.1, { align: 'center', baseline: 'middle' })
+          // Cojín de la silla
+          ctx.beginPath()
+          ctx.arc(0, 0, seatR, 0, Math.PI * 2)
+          if (s.guest) {
+            const isMale = s.guest.gender === 'M'
+            ctx.save()
+            ctx.shadowColor = 'rgba(0,0,0,0.65)'
+            ctx.shadowBlur = 0.9
+            ctx.fillStyle = isMale ? '#312e81' : '#831843'
+            ctx.fill()
+            ctx.restore()
+            ctx.strokeStyle = isMale ? '#818cf8' : '#f472b6'
+            ctx.lineWidth = 0.34
+            ctx.stroke()
 
-      // Registrar caja clicable para enlazar con su tarjeta de invitados en Páginas 2+
-      const linkPad = seatRadius + 1.5
-      tableLinkRects.push({
-        tableId: t.id,
-        x: cx - drawW / 2 - linkPad,
-        y: cy - drawH / 2 - linkPad,
-        w: drawW + linkPad * 2,
-        h: drawH + linkPad * 2
+            // Emoji / avatar derecho dentro de la silla
+            ctx.rotate(-chairRad)
+            ctx.font = `${Math.max(1.8, seatR * 1.18)}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif`
+            ctx.textAlign = 'center'
+            ctx.textBaseline = 'middle'
+            ctx.fillText(isMale ? '👨' : '👩', 0, 0.12)
+          } else {
+            ctx.fillStyle = 'rgba(42, 29, 20, 0.92)'
+            ctx.fill()
+            ctx.setLineDash([0.7, 0.5])
+            ctx.strokeStyle = 'rgba(253, 230, 138, 0.42)'
+            ctx.lineWidth = 0.28
+            ctx.stroke()
+            ctx.setLineDash([])
+          }
+
+          ctx.restore()
+        })
+
+        // 3b) Superficie realista de la mesa en madera de nogal
+        ctx.save()
+        ctx.translate(cx, cy)
+        ctx.rotate(rad)
+
+        const defineTablePath = (inset = 0) => {
+          const tw = Math.max(2, pw - inset * 2)
+          const th = Math.max(2, ph - inset * 2)
+          if (t.shape === 'ROUND') {
+            ctx.beginPath()
+            ctx.ellipse(0, 0, tw / 2, th / 2, 0, 0, Math.PI * 2)
+          } else {
+            drawRoundedRectPath(ctx, -tw / 2, -th / 2, tw, th, Math.max(0.8, 2.5 - inset * 0.4))
+          }
+        }
+
+        // Sombra proyectada en el piso
+        ctx.save()
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.72)'
+        ctx.shadowBlur = 2.6
+        ctx.shadowOffsetY = 0.9
+        defineTablePath(0)
+        ctx.fillStyle = '#4a2a14'
+        ctx.fill()
+        ctx.restore()
+
+        // Relleno de madera con veta y brillo cálido
+        ctx.save()
+        defineTablePath(0)
+        ctx.clip()
+
+        const woodGrad = ctx.createLinearGradient(-pw / 2, -ph / 2, pw / 2, ph / 2)
+        woodGrad.addColorStop(0, '#966138')
+        woodGrad.addColorStop(0.52, '#6d4223')
+        woodGrad.addColorStop(1, '#492913')
+        ctx.fillStyle = woodGrad
+        ctx.fillRect(-pw / 2, -ph / 2, pw, ph)
+
+        // Vetas finas de madera
+        const grainStep = Math.max(0.75, pw * 0.045)
+        for (let gx = -pw / 2 - 2; gx < pw / 2 + 2; gx += grainStep) {
+          ctx.fillStyle = 'rgba(255, 226, 186, 0.055)'
+          ctx.fillRect(gx, -ph / 2, grainStep * 0.35, ph)
+          ctx.fillStyle = 'rgba(28, 12, 3, 0.17)'
+          ctx.fillRect(gx + grainStep * 0.35, -ph / 2, grainStep * 0.65, ph)
+        }
+
+        // Iluminación radial cálida superior izquierda
+        const sheen = ctx.createRadialGradient(-pw * 0.22, -ph * 0.26, 0.5, -pw * 0.15, -ph * 0.2, Math.max(pw, ph) * 0.72)
+        sheen.addColorStop(0, 'rgba(232, 182, 126, 0.34)')
+        sheen.addColorStop(1, 'rgba(232, 182, 126, 0)')
+        ctx.fillStyle = sheen
+        ctx.fillRect(-pw / 2, -ph / 2, pw, ph)
+
+        // Biselado interior (luz arriba / sombra abajo)
+        const bevel = ctx.createLinearGradient(0, -ph / 2, 0, ph / 2)
+        bevel.addColorStop(0, 'rgba(255, 232, 198, 0.22)')
+        bevel.addColorStop(0.15, 'rgba(255, 232, 198, 0)')
+        bevel.addColorStop(0.84, 'rgba(15, 6, 1, 0)')
+        bevel.addColorStop(1, 'rgba(15, 6, 1, 0.42)')
+        ctx.fillStyle = bevel
+        ctx.fillRect(-pw / 2, -ph / 2, pw, ph)
+
+        ctx.restore()
+
+        // Borde exterior de madera clara
+        defineTablePath(0)
+        ctx.strokeStyle = 'rgba(184, 132, 84, 0.88)'
+        ctx.lineWidth = 0.38
+        ctx.stroke()
+
+        // Filete decorativo interior tallado dorado
+        defineTablePath(0.85)
+        ctx.strokeStyle = 'rgba(253, 230, 138, 0.28)'
+        ctx.lineWidth = 0.2
+        ctx.stroke()
+
+        ctx.restore()
+
+        // 3c) Etiqueta central derecha sobre la madera (#N, Nombre y píldora de ocupación con punto)
+        const minDim = Math.min(drawW, drawH)
+        const innerSafeW = Math.max(6, t.shape === 'ROUND' ? drawW * 0.78 : drawW * 0.86)
+        const hasNumber = t.number !== null && t.number !== undefined
+        const numFont = Math.max(1.7, Math.min(2.6, minDim * 0.145))
+        const nameFont = Math.max(1.7, Math.min(2.5, minDim * 0.14))
+        const pillFont = Math.max(1.55, Math.min(2.2, minDim * 0.125))
+        const lineSpacing = Math.max(2.6, Math.min(4.2, drawH * 0.24))
+
+        ctx.save()
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+
+        if (hasNumber) {
+          // Píldora oscura #N
+          const numText = `#${t.number}`
+          ctx.font = `800 ${numFont}px "Segoe UI", Arial, sans-serif`
+          const numPillW = Math.min(innerSafeW, ctx.measureText(numText).width + 2.4)
+          const numPillH = numFont * 1.48
+          const numPillY = cy - lineSpacing - numPillH / 2
+          drawRoundedRectPath(ctx, cx - numPillW / 2, numPillY, numPillW, numPillH, numPillH / 2)
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.48)'
+          ctx.fill()
+          ctx.strokeStyle = 'rgba(253, 230, 138, 0.38)'
+          ctx.lineWidth = 0.16
+          ctx.stroke()
+          ctx.fillStyle = '#fef3c7'
+          ctx.fillText(numText, cx, cy - lineSpacing + 0.08)
+
+          // Nombre de mesa en blanco cálido con sombra
+          ctx.save()
+          ctx.font = `700 ${nameFont}px "Segoe UI", Arial, sans-serif`
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.88)'
+          ctx.shadowBlur = 0.8
+          ctx.shadowOffsetY = 0.25
+          ctx.fillStyle = '#fffbeb'
+          ctx.fillText(fitCanvasText(ctx, t.name, innerSafeW), cx, cy)
+          ctx.restore()
+        } else {
+          ctx.save()
+          ctx.font = `700 ${nameFont + 0.2}px "Segoe UI", Arial, sans-serif`
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.88)'
+          ctx.shadowBlur = 0.8
+          ctx.shadowOffsetY = 0.25
+          ctx.fillStyle = '#fffbeb'
+          ctx.fillText(fitCanvasText(ctx, t.name, innerSafeW), cx, cy - lineSpacing * 0.5)
+          ctx.restore()
+        }
+
+        // Píldora de ocupación con punto brillante de estado (verde / ámbar / gris)
+        const occText = `${seatedCount}/${t.capacity}`
+        ctx.font = `700 ${pillFont}px "Segoe UI", Arial, sans-serif`
+        const dotR = Math.max(0.45, pillFont * 0.24)
+        const occTextW = ctx.measureText(occText).width
+        const occPillW = Math.min(innerSafeW, occTextW + dotR * 2 + 3.2)
+        const occPillH = pillFont * 1.5
+        const occPillY = cy + lineSpacing - occPillH / 2 + 0.15
+
+        drawRoundedRectPath(ctx, cx - occPillW / 2, occPillY, occPillW, occPillH, occPillH / 2)
+        ctx.fillStyle = isFull
+          ? 'rgba(6, 78, 59, 0.84)'
+          : hasGuests
+            ? 'rgba(69, 26, 3, 0.84)'
+            : 'rgba(0, 0, 0, 0.52)'
+        ctx.fill()
+        ctx.strokeStyle = isFull
+          ? 'rgba(52, 211, 153, 0.48)'
+          : hasGuests
+            ? 'rgba(251, 191, 36, 0.48)'
+            : 'rgba(255, 255, 255, 0.24)'
+        ctx.lineWidth = 0.16
+        ctx.stroke()
+
+        // Punto de estado a la izquierda del texto
+        const contentTotalW = dotR * 2 + 0.9 + occTextW
+        const dotCx = cx - contentTotalW / 2 + dotR
+        ctx.beginPath()
+        ctx.arc(dotCx, occPillY + occPillH / 2, dotR, 0, Math.PI * 2)
+        ctx.fillStyle = isFull ? '#34d399' : hasGuests ? '#fbbf24' : '#a8a29e'
+        ctx.fill()
+
+        ctx.fillStyle = isFull ? '#a7f3d0' : hasGuests ? '#fde68a' : '#d6d3d1'
+        ctx.textAlign = 'left'
+        ctx.fillText(occText, dotCx + dotR + 0.9, occPillY + occPillH / 2 + 0.08)
+        ctx.restore()
+
+        // Registrar caja clicable en coordenadas reales del PDF (frameX + localX, frameY + localY)
+        const linkPad = seatR + 1.8
+        tableLinkRects.push({
+          tableId: t.id,
+          x: frameX + cx - drawW / 2 - linkPad,
+          y: frameY + cy - drawH / 2 - linkPad,
+          w: drawW + linkPad * 2,
+          h: drawH + linkPad * 2
+        })
       })
-    })
 
-    // Banda inferior de Simbología (Leyenda)
-    doc.setFillColor(248, 250, 252)
-    doc.setDrawColor(216, 222, 233)
+      ctx.restore()
+
+      // Borde sutil del marco del plano
+      drawRoundedRectPath(ctx, 0.15, 0.15, frameW - 0.3, frameH - 0.3, 2.5)
+      ctx.strokeStyle = 'rgba(51, 65, 85, 0.9)'
+      ctx.lineWidth = 0.35
+      ctx.stroke()
+
+      const mapImageData = canvas.toDataURL('image/png')
+      doc.addImage(mapImageData, 'PNG', frameX, frameY, frameW, frameH, undefined, 'FAST')
+    }
+
+    // Banda inferior oscura de Simbología (Leyenda)
+    doc.setFillColor(15, 23, 42)
+    doc.setDrawColor(51, 65, 85)
     doc.setLineWidth(0.3)
-    doc.roundedRect(10, 188.5, 277, 13.5, 2.2, 2.2, 'FD')
+    doc.roundedRect(8, 189.5, 281, 14, 2.2, 2.2, 'FD')
 
-    const legY = 195.2
-    let lx = 15
+    const legY = 196.5
+    let lx = 13
 
     doc.setFont('helvetica', 'bold')
     doc.setFontSize(7)
-    doc.setTextColor(71, 85, 105)
+    doc.setTextColor(253, 230, 138)
     doc.text('SIMBOLOGÍA:', lx, legY, { baseline: 'middle' })
     lx += 21
 
-    const drawLegendBox = (fill: [number, number, number], border: [number, number, number], label: string) => {
-      doc.setFillColor(fill[0], fill[1], fill[2])
-      doc.setDrawColor(border[0], border[1], border[2])
-      doc.setLineWidth(0.4)
-      doc.roundedRect(lx, legY - 2, 4, 4, 0.8, 0.8, 'FD')
-      lx += 5.5
+    const drawLegendPill = (dotColor: [number, number, number], label: string) => {
+      doc.setFillColor(dotColor[0], dotColor[1], dotColor[2])
+      doc.ellipse(lx + 1.6, legY, 1.5, 1.5, 'F')
+      lx += 4.5
       doc.setFont('helvetica', 'normal')
       doc.setFontSize(7)
-      doc.setTextColor(51, 65, 85)
+      doc.setTextColor(226, 232, 240)
       doc.text(label, lx, legY, { baseline: 'middle' })
-      lx += doc.getTextWidth(label) + 7
+      lx += doc.getTextWidth(label) + 6.5
     }
 
-    drawLegendBox([236, 253, 245], [5, 150, 105], 'Mesa Llena')
-    drawLegendBox([255, 251, 235], [217, 119, 6], 'Con lugares disponibles')
-    drawLegendBox([248, 250, 252], [148, 163, 184], 'Mesa Vacía')
+    drawLegendPill([52, 211, 153], 'Mesa Llena')
+    drawLegendPill([251, 191, 36], 'Con lugares libres')
+    drawLegendPill([148, 163, 184], 'Mesa Vacía')
 
     // Separador vertical en leyenda
-    doc.setDrawColor(203, 213, 225)
+    doc.setDrawColor(71, 85, 105)
     doc.setLineWidth(0.3)
-    doc.line(lx - 2, legY - 3.5, lx - 2, legY + 3.5)
-    lx += 3
+    doc.line(lx - 1.5, legY - 3.5, lx - 1.5, legY + 3.5)
+    lx += 3.5
 
-    const drawLegendSeat = (
-      mode: 'M' | 'F' | 'EMPTY',
-      label: string
-    ) => {
+    const drawLegendSeat = (mode: 'M' | 'F' | 'EMPTY', label: string) => {
       if (mode === 'M') {
-        doc.setFillColor(79, 70, 229)
-        doc.setDrawColor(55, 48, 163)
-        doc.setLineWidth(0.3)
-        doc.ellipse(lx + 2, legY, 2.2, 2.2, 'FD')
+        doc.setFillColor(49, 46, 129)
+        doc.setDrawColor(129, 140, 248)
+        doc.setLineWidth(0.35)
+        doc.ellipse(lx + 2, legY, 2.1, 2.1, 'FD')
         doc.setFont('helvetica', 'bold')
         doc.setFontSize(4.8)
         doc.setTextColor(255, 255, 255)
         doc.text('H', lx + 2, legY + 0.15, { align: 'center', baseline: 'middle' })
       } else if (mode === 'F') {
-        doc.setFillColor(219, 39, 119)
-        doc.setDrawColor(157, 23, 77)
-        doc.setLineWidth(0.3)
-        doc.ellipse(lx + 2, legY, 2.2, 2.2, 'FD')
+        doc.setFillColor(131, 24, 67)
+        doc.setDrawColor(244, 114, 182)
+        doc.setLineWidth(0.35)
+        doc.ellipse(lx + 2, legY, 2.1, 2.1, 'FD')
         doc.setFont('helvetica', 'bold')
         doc.setFontSize(4.8)
         doc.setTextColor(255, 255, 255)
         doc.text('M', lx + 2, legY + 0.15, { align: 'center', baseline: 'middle' })
       } else {
-        doc.setFillColor(255, 255, 255)
-        doc.setDrawColor(148, 163, 184)
+        doc.setFillColor(42, 29, 20)
+        doc.setDrawColor(214, 180, 120)
         doc.setLineWidth(0.35)
         doc.setLineDashPattern([0.9, 0.6], 0)
-        doc.ellipse(lx + 2, legY, 2.2, 2.2, 'FD')
+        doc.ellipse(lx + 2, legY, 2.1, 2.1, 'FD')
         doc.setLineDashPattern([], 0)
       }
       lx += 5.8
       doc.setFont('helvetica', 'normal')
       doc.setFontSize(7)
-      doc.setTextColor(51, 65, 85)
+      doc.setTextColor(226, 232, 240)
       doc.text(label, lx, legY, { baseline: 'middle' })
-      lx += doc.getTextWidth(label) + 7
+      lx += doc.getTextWidth(label) + 6.5
     }
 
     drawLegendSeat('M', 'Ocupado (Hombre)')
@@ -964,10 +1175,11 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
       doc.setPage(i)
       doc.setFont('helvetica', 'bold')
       doc.setFontSize(7.2)
-      doc.setTextColor(100, 116, 139)
       if (i === 1) {
-        doc.text(`Página 1 de ${totalPages}`, 283, 195.2, { align: 'right', baseline: 'middle' })
+        doc.setTextColor(148, 163, 184)
+        doc.text(`Página 1 de ${totalPages}`, 285, 196.5, { align: 'right', baseline: 'middle' })
       } else {
+        doc.setTextColor(100, 116, 139)
         doc.text(`Página ${i} de ${totalPages}`, 285, 204.5, { align: 'right' })
       }
     }
