@@ -50,10 +50,10 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
 
   const handleExportMapPDF = async () => {
     const { jsPDF } = await import('jspdf')
-    
-    // Buscar los límites del mapa
-    let minX = 99999, minY = 99999, maxX = -99999, maxY = -99999
-    
+
+    // Buscar los límites reales del mapa (considerando rotación y sillas alrededor de las mesas)
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+
     const getPos = (type: 'TABLE' | 'LAYOUT', id: number, origX: number, origY: number, origW: number, origH: number, origR: number) => {
       const override = positionOverrides[`${type}_${id}`]
       const x = override ? override.x : origX
@@ -62,15 +62,25 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
       return { x, y, w: origW, h: origH, r }
     }
 
-    const elementsToDraw: any[] = []
+    type MapElement =
+      | { type: 'LAYOUT'; x: number; y: number; w: number; h: number; r: number; data: LayoutElement }
+      | { type: 'TABLE'; x: number; y: number; w: number; h: number; r: number; data: Table }
+
+    const layoutToDraw: Extract<MapElement, { type: 'LAYOUT' }>[] = []
+    const tablesToDraw: Extract<MapElement, { type: 'TABLE' }>[] = []
 
     initialLayout.forEach(l => {
       const p = getPos('LAYOUT', l.id, l.x_position, l.y_position, l.width, l.height, l.rotation || 0)
-      minX = Math.min(minX, p.x)
-      minY = Math.min(minY, p.y)
-      maxX = Math.max(maxX, p.x + p.w)
-      maxY = Math.max(maxY, p.y + p.h)
-      elementsToDraw.push({ ...p, type: 'LAYOUT', data: l })
+      const isRotated90 = (p.r % 180) !== 0
+      const cx = p.x + p.w / 2
+      const cy = p.y + p.h / 2
+      const effW = isRotated90 ? p.h : p.w
+      const effH = isRotated90 ? p.w : p.h
+      minX = Math.min(minX, cx - effW / 2)
+      minY = Math.min(minY, cy - effH / 2)
+      maxX = Math.max(maxX, cx + effW / 2)
+      maxY = Math.max(maxY, cy + effH / 2)
+      layoutToDraw.push({ ...p, type: 'LAYOUT', data: l })
     })
 
     initialTables.forEach(t => {
@@ -78,111 +88,775 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
       const w = isRect ? 140 : 100
       const h = isRect ? 80 : 100
       const p = getPos('TABLE', t.id, t.x_position, t.y_position, w, h, t.rotation || 0)
-      minX = Math.min(minX, p.x)
-      minY = Math.min(minY, p.y)
-      maxX = Math.max(maxX, p.x + p.w)
-      maxY = Math.max(maxY, p.y + p.h)
-      elementsToDraw.push({ ...p, type: 'TABLE', data: t })
+      const isRotated90 = (p.r % 180) !== 0
+      const cx = p.x + w / 2
+      const cy = p.y + h / 2
+      const seatHalo = 34 // Espacio reservado para las sillas alrededor de cada mesa
+      const effW = (isRotated90 ? h : w) + seatHalo * 2
+      const effH = (isRotated90 ? w : h) + seatHalo * 2
+      minX = Math.min(minX, cx - effW / 2)
+      minY = Math.min(minY, cy - effH / 2)
+      maxX = Math.max(maxX, cx + effW / 2)
+      maxY = Math.max(maxY, cy + effH / 2)
+      tablesToDraw.push({ ...p, type: 'TABLE', data: t })
     })
 
-    if (elementsToDraw.length === 0) {
-      alert("No hay elementos para imprimir en el croquis.")
+    if (layoutToDraw.length === 0 && tablesToDraw.length === 0) {
+      alert('No hay elementos para imprimir en el croquis.')
       return
     }
 
-    const padding = 150
+    const padding = 30
     minX -= padding
     minY -= padding
     maxX += padding
     maxY += padding
 
-    const mapWidth = maxX - minX
-    const mapHeight = maxY - minY
+    const mapWidth = Math.max(100, maxX - minX)
+    const mapHeight = Math.max(100, maxY - minY)
 
-    // A4 landscape: 297 x 210 mm
+    // A4 horizontal: 297 x 210 mm
     const doc = new jsPDF('landscape', 'mm', 'a4')
     const pdfW = 297
     const pdfH = 210
+    const todayStr = new Date().toLocaleDateString('es-MX')
 
-    // Espacio para titulo y margenes
-    const usableW = pdfW - 20
-    const usableH = pdfH - 30
-    
-    const scale = Math.min(usableW / mapWidth, usableH / mapHeight)
-    const offsetX = 10 + (usableW - (mapWidth * scale)) / 2
-    const offsetY = 20 + (usableH - (mapHeight * scale)) / 2
+    const fitText = (text: string, maxWidth: number, fontSize: number, fontStyle: 'normal' | 'bold' | 'italic' = 'normal') => {
+      doc.setFont('helvetica', fontStyle)
+      doc.setFontSize(fontSize)
+      if (doc.getTextWidth(text) <= maxWidth) return text
+      let trimmed = text
+      while (trimmed.length > 1 && doc.getTextWidth(`${trimmed}...`) > maxWidth) {
+        trimmed = trimmed.slice(0, -1)
+      }
+      return `${trimmed}...`
+    }
 
-    doc.setFont("helvetica", "bold")
-    doc.setFontSize(18)
+    const getTableStatusPalette = (seated: number, capacity: number) => {
+      if (seated >= capacity && capacity > 0) {
+        return {
+          label: 'LLENA',
+          fill: [236, 253, 245] as [number, number, number],
+          border: [5, 150, 105] as [number, number, number],
+          pill: [5, 150, 105] as [number, number, number],
+          softText: [6, 95, 70] as [number, number, number]
+        }
+      }
+      if (seated > 0) {
+        return {
+          label: `${capacity - seated} lib.`,
+          fill: [255, 251, 235] as [number, number, number],
+          border: [217, 119, 6] as [number, number, number],
+          pill: [217, 119, 6] as [number, number, number],
+          softText: [146, 64, 14] as [number, number, number]
+        }
+      }
+      return {
+        label: 'VACÍA',
+        fill: [248, 250, 252] as [number, number, number],
+        border: [148, 163, 184] as [number, number, number],
+        pill: [100, 116, 139] as [number, number, number],
+        softText: [71, 85, 105] as [number, number, number]
+      }
+    }
+
+    // Estadísticas globales del salón
+    const totalTables = initialTables.length
+    const totalCapacity = initialTables.reduce((acc, t) => acc + t.capacity, 0)
+    const totalSeated = initialTables.reduce((acc, t) => acc + t.guests.length, 0)
+    const totalAvailable = Math.max(0, totalCapacity - totalSeated)
+    const occupancyPct = totalCapacity > 0 ? Math.round((totalSeated / totalCapacity) * 100) : 0
+    const fullTablesCount = initialTables.filter(t => t.guests.length >= t.capacity && t.capacity > 0).length
+    const unassignedConfirmed = [...initialGuests]
+      .filter(g => g.tableId === null && g.rsvpStatus === 'CONFIRMED')
+      .sort((a, b) => a.name.localeCompare(b.name, 'es'))
+
+    // =========================================================================
+    // PÁGINA 1: CROQUIS VISUAL INTERACTIVO DEL SALÓN
+    // =========================================================================
+
+    // Banda superior de encabezado + KPIs
+    doc.setFillColor(248, 245, 252)
+    doc.setDrawColor(216, 205, 228)
+    doc.setLineWidth(0.35)
+    doc.roundedRect(10, 6, 277, 16.5, 2.5, 2.5, 'FD')
+
+    // Acento vertical izquierdo
+    doc.setFillColor(116, 69, 112)
+    doc.roundedRect(10, 6, 2.5, 16.5, 1.2, 1.2, 'F')
+
+    const kpiW = 28.5
+    const kpiGap = 2.2
+    const kpiStartX = 287 - 3 - (4 * kpiW + 3 * kpiGap)
+    const headerTitleMaxW = kpiStartX - 19
+
     doc.setTextColor(116, 69, 112)
-    doc.text('M & O - Croquis de Mesas', pdfW/2, 14, { align: 'center' })
-    
-    doc.setFont("helvetica", "normal")
-    doc.setTextColor(100, 100, 100)
+    doc.text(fitText('BODA MARITERE & OMAR - Croquis Interactivo de Mesas', headerTitleMaxW, 12.5, 'bold'), 16, 13)
 
-    elementsToDraw.forEach(el => {
-      const px = offsetX + ((el.x - minX) * scale)
-      const py = offsetY + ((el.y - minY) * scale)
+    doc.setTextColor(100, 116, 139)
+    doc.text(
+      fitText(`Generado el ${todayStr}  |  Haz clic en cualquier mesa del plano para ver sus invitados`, headerTitleMaxW, 7.3, 'normal'),
+      16,
+      18.8
+    )
+
+    // 4 Tarjetas KPI compactas a la derecha del encabezado
+    const kpis: { title: string; value: string; sub: string; bg: [number, number, number]; border: [number, number, number]; accent: [number, number, number] }[] = [
+      {
+        title: 'MESAS',
+        value: `${totalTables}`,
+        sub: `${fullTablesCount} llenas`,
+        bg: [255, 255, 255],
+        border: [203, 213, 225],
+        accent: [71, 85, 105]
+      },
+      {
+        title: 'OCUPADOS',
+        value: `${totalSeated}/${totalCapacity}`,
+        sub: `${occupancyPct}% ocupado`,
+        bg: [236, 253, 245],
+        border: [167, 243, 208],
+        accent: [5, 150, 105]
+      },
+      {
+        title: 'DISPONIBLES',
+        value: `${totalAvailable}`,
+        sub: 'lugares libres',
+        bg: [255, 251, 235],
+        border: [253, 230, 138],
+        accent: [180, 83, 9]
+      },
+      {
+        title: 'SIN MESA',
+        value: `${unassignedConfirmed.length}`,
+        sub: unassignedConfirmed.length === 0 ? 'todo asignado' : 'por asignar',
+        bg: unassignedConfirmed.length > 0 ? [254, 242, 242] : [236, 253, 245],
+        border: unassignedConfirmed.length > 0 ? [254, 202, 202] : [167, 243, 208],
+        accent: unassignedConfirmed.length > 0 ? [185, 28, 28] : [5, 150, 105]
+      }
+    ]
+
+    kpis.forEach((k, idx) => {
+      const kx = kpiStartX + idx * (kpiW + kpiGap)
+      doc.setFillColor(k.bg[0], k.bg[1], k.bg[2])
+      doc.setDrawColor(k.border[0], k.border[1], k.border[2])
+      doc.setLineWidth(0.3)
+      doc.roundedRect(kx, 8, kpiW, 12.5, 1.8, 1.8, 'FD')
+
+      doc.setFont('helvetica', 'bold')
+      doc.setFontSize(5.5)
+      doc.setTextColor(100, 116, 139)
+      doc.text(k.title, kx + kpiW / 2, 11, { align: 'center' })
+
+      doc.setFontSize(9)
+      doc.setTextColor(k.accent[0], k.accent[1], k.accent[2])
+      doc.text(k.value, kx + kpiW / 2, 15.5, { align: 'center' })
+
+      doc.setFont('helvetica', 'normal')
+      doc.setFontSize(5.5)
+      doc.setTextColor(100, 116, 139)
+      doc.text(k.sub, kx + kpiW / 2, 19, { align: 'center' })
+    })
+
+    // Marco arquitectónico del plano
+    const frameX = 10
+    const frameY = 24.5
+    const frameW = 277
+    const frameH = 161.5
+
+    doc.setFillColor(252, 252, 254)
+    doc.setDrawColor(216, 222, 233)
+    doc.setLineWidth(0.4)
+    doc.roundedRect(frameX, frameY, frameW, frameH, 2.5, 2.5, 'FD')
+
+    // Cuadrícula arquitectónica sutil dentro del plano
+    doc.setDrawColor(241, 245, 249)
+    doc.setLineWidth(0.18)
+    for (let gx = frameX + 12; gx < frameX + frameW; gx += 12) {
+      doc.line(gx, frameY + 1, gx, frameY + frameH - 1)
+    }
+    for (let gy = frameY + 12; gy < frameY + frameH; gy += 12) {
+      doc.line(frameX + 1, gy, frameX + frameW - 1, gy)
+    }
+
+    const innerMargin = 4
+    const usableW = frameW - innerMargin * 2
+    const usableH = frameH - innerMargin * 2
+    const scale = Math.min(usableW / mapWidth, usableH / mapHeight)
+    const offsetX = frameX + innerMargin + (usableW - mapWidth * scale) / 2
+    const offsetY = frameY + innerMargin + (usableH - mapHeight * scale) / 2
+
+    // 1) Dibujar elementos del salón ordenados (ROOM_AREA al fondo, luego STAGE y DANCE_FLOOR)
+    const orderedLayout = [...layoutToDraw].sort((a, b) => {
+      const rank = (t: string) => (t === 'ROOM_AREA' ? 0 : 1)
+      return rank(a.data.type) - rank(b.data.type)
+    })
+
+    orderedLayout.forEach(el => {
+      const l = el.data
+      const px = offsetX + (el.x - minX) * scale
+      const py = offsetY + (el.y - minY) * scale
       const pw = el.w * scale
       const ph = el.h * scale
-
-      const isRotated90 = (el.r % 180 !== 0)
+      const isRotated90 = (el.r % 180) !== 0
       const drawW = isRotated90 ? ph : pw
       const drawH = isRotated90 ? pw : ph
-      
-      const cx = px + pw/2
-      const cy = py + ph/2
+      const cx = px + pw / 2
+      const cy = py + ph / 2
 
-      if (el.type === 'LAYOUT') {
-        const l = el.data
-        if (l.type === 'DANCE_FLOOR') {
-          doc.setDrawColor(99, 102, 241) 
-          doc.setFillColor(238, 242, 255)
-        } else if (l.type === 'STAGE') {
-          doc.setDrawColor(168, 85, 247)
-          doc.setFillColor(250, 245, 255)
-        } else {
-          doc.setDrawColor(16, 185, 129)
-          doc.setFillColor(236, 253, 245)
-        }
+      if (l.type === 'ROOM_AREA') {
+        doc.setDrawColor(16, 185, 129)
+        doc.setFillColor(240, 253, 244)
         doc.setLineWidth(0.5)
-        doc.roundedRect(cx - drawW/2, cy - drawH/2, drawW, drawH, 2, 2, 'FD')
-        
-        doc.setTextColor(100, 100, 100)
-        doc.setFontSize(8)
-        doc.text(l.name.substring(0, 30), cx, cy, { align: 'center', baseline: 'middle' })
+        doc.setLineDashPattern([2.2, 1.6], 0)
+        doc.roundedRect(cx - drawW / 2, cy - drawH / 2, drawW, drawH, 3, 3, 'FD')
+        doc.setLineDashPattern([], 0)
+
+        doc.setTextColor(16, 185, 129)
+        const roomLabel = fitText(l.name.toUpperCase(), Math.max(12, drawW - 6), 7.5, 'bold')
+        doc.text(roomLabel, cx, cy - drawH / 2 + 4.5, { align: 'center', baseline: 'middle' })
       } else {
-        const t = el.data
-        doc.setDrawColor(150, 150, 150)
-        doc.setFillColor(250, 250, 250)
-        doc.setLineWidth(0.5)
-        
-        if (t.shape === 'ROUND') {
-          doc.ellipse(cx, cy, pw/2, ph/2, 'FD')
+        if (l.type === 'DANCE_FLOOR') {
+          doc.setDrawColor(99, 102, 241)
+          doc.setFillColor(238, 242, 255)
         } else {
-          doc.roundedRect(cx - drawW/2, cy - drawH/2, drawW, drawH, 3, 3, 'FD')
+          doc.setDrawColor(147, 51, 234)
+          doc.setFillColor(245, 243, 255)
         }
-        
-        doc.setTextColor(0, 0, 0)
-        doc.setFontSize(8)
-        const title = t.number ? `#${t.number}` : ''
-        if (title) {
-          doc.text(title, cx, cy - 2, { align: 'center', baseline: 'middle' })
-          doc.setFontSize(6)
-          doc.text(t.name.substring(0, 20), cx, cy + 2, { align: 'center', baseline: 'middle' })
-        } else {
-          doc.text(t.name.substring(0, 20), cx, cy, { align: 'center', baseline: 'middle' })
-        }
-        
-        doc.setTextColor(100, 100, 100)
-        doc.setFontSize(5)
-        doc.text(`${t.guests.length}/${t.capacity} sillas`, cx, cy + 6, { align: 'center', baseline: 'middle' })
+        doc.setLineWidth(0.55)
+        doc.roundedRect(cx - drawW / 2, cy - drawH / 2, drawW, drawH, 2.5, 2.5, 'FD')
+
+        doc.setTextColor(l.type === 'DANCE_FLOOR' ? 67 : 107, l.type === 'DANCE_FLOOR' ? 56 : 33, l.type === 'DANCE_FLOOR' ? 202 : 168)
+        const elFontSize = Math.max(6.5, Math.min(9.5, Math.min(drawW, drawH) * 0.3))
+        const label = fitText(l.name.toUpperCase(), Math.max(8, drawW - 4), elFontSize, 'bold')
+        doc.text(label, cx, cy, { align: 'center', baseline: 'middle' })
       }
     })
 
+    // 2) Dibujar cada mesa con sus SILLAS OCUPADAS / DISPONIBLES y estado visual
+    const tableLinkRects: { tableId: number; x: number; y: number; w: number; h: number }[] = []
+
+    tablesToDraw.forEach(el => {
+      const t = el.data
+      const px = offsetX + (el.x - minX) * scale
+      const py = offsetY + (el.y - minY) * scale
+      const pw = el.w * scale
+      const ph = el.h * scale
+      const isRotated90 = (el.r % 180) !== 0
+      const drawW = isRotated90 ? ph : pw
+      const drawH = isRotated90 ? pw : ph
+      const cx = px + pw / 2
+      const cy = py + ph / 2
+
+      const seatedCount = t.guests.length
+      const totalSeats = Math.max(t.capacity, seatedCount)
+      const palette = getTableStatusPalette(seatedCount, t.capacity)
+
+      // Calcular posiciones de todas las sillas alrededor de la mesa (respetando forma y rotación)
+      const seatOffsetPx = 17
+      const rxPx = el.w / 2 + seatOffsetPx
+      const ryPx = el.h / 2 + seatOffsetPx
+      const rad = ((el.r || 0) * Math.PI) / 180
+      const cosR = Math.cos(rad)
+      const sinR = Math.sin(rad)
+
+      const seatCoords: { x: number; y: number; guest?: Guest }[] = []
+      for (let i = 0; i < totalSeats; i++) {
+        const angle = (i / totalSeats) * 2 * Math.PI - Math.PI / 2
+        let dx = 0
+        let dy = 0
+        if (t.shape === 'ROUND') {
+          dx = Math.cos(angle) * rxPx
+          dy = Math.sin(angle) * ryPx
+        } else {
+          const cos = Math.cos(angle)
+          const sin = Math.sin(angle)
+          const factor = 1 / Math.max(Math.abs(cos), Math.abs(sin))
+          dx = cos * factor * rxPx
+          dy = sin * factor * ryPx
+        }
+        const rotDx = dx * cosR - dy * sinR
+        const rotDy = dx * sinR + dy * cosR
+        seatCoords.push({
+          x: cx + rotDx * scale,
+          y: cy + rotDy * scale,
+          guest: t.guests[i]
+        })
+      }
+
+      // Calcular radio óptimo de silla para que nunca se encimen
+      let minSeatDist = 999
+      if (seatCoords.length > 1) {
+        for (let i = 0; i < seatCoords.length; i++) {
+          const a = seatCoords[i]
+          const b = seatCoords[(i + 1) % seatCoords.length]
+          const dist = Math.hypot(b.x - a.x, b.y - a.y)
+          if (dist < minSeatDist) minSeatDist = dist
+        }
+      }
+      const seatRadius = Math.max(1.05, Math.min(2.35, minSeatDist * 0.4, 10.5 * scale))
+
+      // Sombra sutil de la mesa
+      doc.setFillColor(226, 232, 240)
+      if (t.shape === 'ROUND') {
+        doc.ellipse(cx + 0.45, cy + 0.55, drawW / 2, drawH / 2, 'F')
+      } else {
+        doc.roundedRect(cx - drawW / 2 + 0.45, cy - drawH / 2 + 0.55, drawW, drawH, 2.4, 2.4, 'F')
+      }
+
+      // Dibujar cada silla individual
+      seatCoords.forEach(s => {
+        if (s.guest) {
+          const isMale = s.guest.gender === 'M'
+          if (isMale) {
+            doc.setFillColor(79, 70, 229) // Índigo (Hombre)
+            doc.setDrawColor(55, 48, 163)
+          } else {
+            doc.setFillColor(219, 39, 119) // Rosa (Mujer)
+            doc.setDrawColor(157, 23, 77)
+          }
+          doc.setLineWidth(0.25)
+          doc.ellipse(s.x, s.y, seatRadius, seatRadius, 'FD')
+
+          if (seatRadius >= 1.35) {
+            doc.setFont('helvetica', 'bold')
+            doc.setFontSize(Math.max(3.6, Math.min(5.2, seatRadius * 2.1)))
+            doc.setTextColor(255, 255, 255)
+            doc.text(isMale ? 'H' : 'M', s.x, s.y + 0.15, { align: 'center', baseline: 'middle' })
+          }
+        } else {
+          // Silla vacía / disponible
+          doc.setFillColor(255, 255, 255)
+          doc.setDrawColor(148, 163, 184)
+          doc.setLineWidth(0.28)
+          doc.setLineDashPattern([0.8, 0.55], 0)
+          doc.ellipse(s.x, s.y, seatRadius, seatRadius, 'FD')
+          doc.setLineDashPattern([], 0)
+        }
+      })
+
+      // Superficie de la mesa coloreada según estado de ocupación
+      doc.setFillColor(palette.fill[0], palette.fill[1], palette.fill[2])
+      doc.setDrawColor(palette.border[0], palette.border[1], palette.border[2])
+      doc.setLineWidth(0.55)
+      if (t.shape === 'ROUND') {
+        doc.ellipse(cx, cy, drawW / 2, drawH / 2, 'FD')
+      } else {
+        doc.roundedRect(cx - drawW / 2, cy - drawH / 2, drawW, drawH, 2.4, 2.4, 'FD')
+      }
+
+      // Textos internos perfectamente ajustados al ancho real de la mesa
+      const minDim = Math.min(drawW, drawH)
+      const innerSafeW = Math.max(6, t.shape === 'ROUND' ? drawW * 0.74 : drawW * 0.86)
+      const hasNumber = t.number !== null && t.number !== undefined
+
+      const numFont = Math.max(5.5, Math.min(8.5, minDim * 0.34))
+      const nameFont = Math.max(4.4, Math.min(6.4, minDim * 0.24))
+      const pillFont = Math.max(4.3, Math.min(5.8, minDim * 0.22))
+
+      const lineSpacing = Math.max(2.6, Math.min(4.2, drawH * 0.24))
+
+      if (hasNumber) {
+        doc.setFont('helvetica', 'bold')
+        doc.setFontSize(numFont)
+        doc.setTextColor(30, 41, 59)
+        doc.text(`#${t.number}`, cx, cy - lineSpacing, { align: 'center', baseline: 'middle' })
+
+        doc.setTextColor(71, 85, 105)
+        const fittedName = fitText(t.name, innerSafeW, nameFont, 'normal')
+        doc.text(fittedName, cx, cy, { align: 'center', baseline: 'middle' })
+      } else {
+        doc.setTextColor(30, 41, 59)
+        const fittedName = fitText(t.name, innerSafeW, nameFont + 0.5, 'bold')
+        doc.text(fittedName, cx, cy - lineSpacing * 0.55, { align: 'center', baseline: 'middle' })
+      }
+
+      // Píldora de ocupación (ej. 8/10 o 14/14)
+      const occText = `${seatedCount}/${t.capacity}`
+      doc.setFont('helvetica', 'bold')
+      doc.setFontSize(pillFont)
+      const pillW = Math.min(innerSafeW, Math.max(7.5, doc.getTextWidth(occText) + 2.8))
+      const pillH = Math.max(2.8, Math.min(4.0, pillFont * 0.65))
+      const pillY = cy + lineSpacing - pillH / 2 + 0.2
+
+      doc.setFillColor(palette.pill[0], palette.pill[1], palette.pill[2])
+      doc.roundedRect(cx - pillW / 2, pillY, pillW, pillH, pillH / 2, pillH / 2, 'F')
+      doc.setTextColor(255, 255, 255)
+      doc.text(occText, cx, pillY + pillH / 2 + 0.1, { align: 'center', baseline: 'middle' })
+
+      // Registrar caja clicable para enlazar con su tarjeta de invitados en Páginas 2+
+      const linkPad = seatRadius + 1.5
+      tableLinkRects.push({
+        tableId: t.id,
+        x: cx - drawW / 2 - linkPad,
+        y: cy - drawH / 2 - linkPad,
+        w: drawW + linkPad * 2,
+        h: drawH + linkPad * 2
+      })
+    })
+
+    // Banda inferior de Simbología (Leyenda)
+    doc.setFillColor(248, 250, 252)
+    doc.setDrawColor(216, 222, 233)
+    doc.setLineWidth(0.3)
+    doc.roundedRect(10, 188.5, 277, 13.5, 2.2, 2.2, 'FD')
+
+    const legY = 195.2
+    let lx = 15
+
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(7)
+    doc.setTextColor(71, 85, 105)
+    doc.text('SIMBOLOGÍA:', lx, legY, { baseline: 'middle' })
+    lx += 21
+
+    const drawLegendBox = (fill: [number, number, number], border: [number, number, number], label: string) => {
+      doc.setFillColor(fill[0], fill[1], fill[2])
+      doc.setDrawColor(border[0], border[1], border[2])
+      doc.setLineWidth(0.4)
+      doc.roundedRect(lx, legY - 2, 4, 4, 0.8, 0.8, 'FD')
+      lx += 5.5
+      doc.setFont('helvetica', 'normal')
+      doc.setFontSize(7)
+      doc.setTextColor(51, 65, 85)
+      doc.text(label, lx, legY, { baseline: 'middle' })
+      lx += doc.getTextWidth(label) + 7
+    }
+
+    drawLegendBox([236, 253, 245], [5, 150, 105], 'Mesa Llena')
+    drawLegendBox([255, 251, 235], [217, 119, 6], 'Con lugares disponibles')
+    drawLegendBox([248, 250, 252], [148, 163, 184], 'Mesa Vacía')
+
+    // Separador vertical en leyenda
+    doc.setDrawColor(203, 213, 225)
+    doc.setLineWidth(0.3)
+    doc.line(lx - 2, legY - 3.5, lx - 2, legY + 3.5)
+    lx += 3
+
+    const drawLegendSeat = (
+      mode: 'M' | 'F' | 'EMPTY',
+      label: string
+    ) => {
+      if (mode === 'M') {
+        doc.setFillColor(79, 70, 229)
+        doc.setDrawColor(55, 48, 163)
+        doc.setLineWidth(0.3)
+        doc.ellipse(lx + 2, legY, 2.2, 2.2, 'FD')
+        doc.setFont('helvetica', 'bold')
+        doc.setFontSize(4.8)
+        doc.setTextColor(255, 255, 255)
+        doc.text('H', lx + 2, legY + 0.15, { align: 'center', baseline: 'middle' })
+      } else if (mode === 'F') {
+        doc.setFillColor(219, 39, 119)
+        doc.setDrawColor(157, 23, 77)
+        doc.setLineWidth(0.3)
+        doc.ellipse(lx + 2, legY, 2.2, 2.2, 'FD')
+        doc.setFont('helvetica', 'bold')
+        doc.setFontSize(4.8)
+        doc.setTextColor(255, 255, 255)
+        doc.text('M', lx + 2, legY + 0.15, { align: 'center', baseline: 'middle' })
+      } else {
+        doc.setFillColor(255, 255, 255)
+        doc.setDrawColor(148, 163, 184)
+        doc.setLineWidth(0.35)
+        doc.setLineDashPattern([0.9, 0.6], 0)
+        doc.ellipse(lx + 2, legY, 2.2, 2.2, 'FD')
+        doc.setLineDashPattern([], 0)
+      }
+      lx += 5.8
+      doc.setFont('helvetica', 'normal')
+      doc.setFontSize(7)
+      doc.setTextColor(51, 65, 85)
+      doc.text(label, lx, legY, { baseline: 'middle' })
+      lx += doc.getTextWidth(label) + 7
+    }
+
+    drawLegendSeat('M', 'Ocupado (Hombre)')
+    drawLegendSeat('F', 'Ocupado (Mujer)')
+    drawLegendSeat('EMPTY', 'Lugar disponible')
+
+    // =========================================================================
+    // PÁGINAS 2+: DIRECTORIO INTERACTIVO DE MESAS E INVITADOS (3 COLUMNAS)
+    // =========================================================================
+    const sortedTables = [...initialTables].sort((a, b) => {
+      const aHasNum = a.number !== null && a.number !== undefined
+      const bHasNum = b.number !== null && b.number !== undefined
+      if (aHasNum && bHasNum) return (a.number as number) - (b.number as number)
+      if (aHasNum) return -1
+      if (bHasNum) return 1
+      return a.name.localeCompare(b.name, 'es')
+    })
+
+    const tablePageMap: Record<number, number> = {}
+
+    if (sortedTables.length > 0 || unassignedConfirmed.length > 0) {
+      const drawDetailPageHeader = () => {
+        doc.setFillColor(248, 245, 252)
+        doc.setDrawColor(216, 205, 228)
+        doc.setLineWidth(0.35)
+        doc.roundedRect(10, 6, 277, 14, 2.5, 2.5, 'FD')
+
+        doc.setFillColor(116, 69, 112)
+        doc.roundedRect(10, 6, 2.5, 14, 1.2, 1.2, 'F')
+
+        doc.setFont('helvetica', 'bold')
+        doc.setFontSize(12)
+        doc.setTextColor(116, 69, 112)
+        doc.text('M & O  -  Detalle de Lugares Ocupados y Disponibles por Mesa', 16, 12.2)
+
+        doc.setFont('helvetica', 'normal')
+        doc.setFontSize(7.5)
+        doc.setTextColor(100, 116, 139)
+        doc.text(`Total ocupados: ${totalSeated} / ${totalCapacity} (${occupancyPct}%)  |  Lugares libres: ${totalAvailable}  |  Sin mesa: ${unassignedConfirmed.length}`, 16, 17.2)
+
+        // Botón interactivo "Volver al Croquis"
+        const btnW = 36
+        const btnH = 8.5
+        const btnX = 287 - btnW - 3.5
+        const btnY = 8.8
+        doc.setFillColor(116, 69, 112)
+        doc.roundedRect(btnX, btnY, btnW, btnH, 2, 2, 'F')
+        doc.setFont('helvetica', 'bold')
+        doc.setFontSize(7.5)
+        doc.setTextColor(255, 255, 255)
+        doc.text('< Volver al Croquis', btnX + btnW / 2, btnY + btnH / 2 + 0.2, { align: 'center', baseline: 'middle' })
+        doc.link(btnX, btnY, btnW, btnH, { pageNumber: 1 })
+      }
+
+      doc.addPage('a4', 'landscape')
+      drawDetailPageHeader()
+
+      const colCount = 3
+      const colGap = 5.5
+      const colW = (277 - colGap * (colCount - 1)) / colCount
+      const startY = 24
+      const maxY = 197
+      let colIdx = 0
+      let curY = startY
+
+      const advancePosition = (cardH: number) => {
+        if (curY + cardH > maxY) {
+          colIdx++
+          curY = startY
+          if (colIdx >= colCount) {
+            doc.addPage('a4', 'landscape')
+            drawDetailPageHeader()
+            colIdx = 0
+            curY = startY
+          }
+        }
+      }
+
+      sortedTables.forEach(table => {
+        const guests = [...table.guests].sort((a, b) => a.name.localeCompare(b.name, 'es'))
+        const seated = guests.length
+        const freeSeats = Math.max(0, table.capacity - seated)
+        const palette = getTableStatusPalette(seated, table.capacity)
+
+        const headerH = 9.5
+        const dotsBarH = 5.5
+        const rowH = guests.length > 18 ? 4.3 : 4.9
+        const bodyH = guests.length > 0 ? guests.length * rowH : 6.5
+        const footerH = freeSeats > 0 ? 5.5 : 0
+        const cardH = headerH + dotsBarH + bodyH + footerH + 3
+
+        advancePosition(cardH)
+
+        const cardX = 10 + colIdx * (colW + colGap)
+        const cardY = curY
+        tablePageMap[table.id] = doc.getCurrentPageInfo().pageNumber
+
+        // Contenedor de la tarjeta
+        doc.setFillColor(255, 255, 255)
+        doc.setDrawColor(palette.border[0], palette.border[1], palette.border[2])
+        doc.setLineWidth(0.35)
+        doc.roundedRect(cardX, cardY, colW, cardH, 2.2, 2.2, 'FD')
+
+        // Encabezado coloreado de la tarjeta
+        doc.setFillColor(palette.pill[0], palette.pill[1], palette.pill[2])
+        doc.roundedRect(cardX, cardY, colW, headerH, 2.2, 2.2, 'F')
+        doc.rect(cardX, cardY + headerH - 2.2, colW, 2.2, 'F')
+
+        const numTag = table.number !== null && table.number !== undefined ? `MESA #${table.number}` : 'MESA'
+        const statusText = freeSeats === 0 && table.capacity > 0 ? `${seated}/${table.capacity} LLENA` : `${seated}/${table.capacity} (${freeSeats} lib.)`
+
+        doc.setFont('helvetica', 'bold')
+        doc.setFontSize(7.2)
+        const badgeW = doc.getTextWidth(statusText) + 4
+        const titleMaxW = colW - badgeW - 6
+
+        doc.setTextColor(255, 255, 255)
+        const headerTitle = fitText(`${numTag} - ${table.name}`, titleMaxW, 8, 'bold')
+        doc.text(headerTitle, cardX + 3, cardY + headerH / 2 + 0.2, { baseline: 'middle' })
+
+        // Badge de ocupación en header de tarjeta
+        doc.setFillColor(255, 255, 255)
+        doc.roundedRect(cardX + colW - badgeW - 2.5, cardY + 2, badgeW, 5.5, 1.4, 1.4, 'F')
+        doc.setFont('helvetica', 'bold')
+        doc.setFontSize(6.5)
+        doc.setTextColor(palette.pill[0], palette.pill[1], palette.pill[2])
+        doc.text(statusText, cardX + colW - badgeW / 2 - 2.5, cardY + 4.9, { align: 'center', baseline: 'middle' })
+
+        // Barra visual de sillas (círculos representando cada lugar ocupado / libre)
+        const dotY = cardY + headerH + dotsBarH / 2
+        doc.setFillColor(palette.fill[0], palette.fill[1], palette.fill[2])
+        doc.rect(cardX + 0.3, cardY + headerH, colW - 0.6, dotsBarH, 'F')
+
+        const totalDots = Math.max(table.capacity, seated)
+        const maxDotsRowW = colW - 6
+        const dotSpacing = Math.min(4.2, maxDotsRowW / Math.max(1, totalDots))
+        const dotR = Math.min(1.5, dotSpacing * 0.36)
+        let dotX = cardX + 3 + dotR
+
+        for (let i = 0; i < totalDots; i++) {
+          const g = guests[i]
+          if (g) {
+            const isM = g.gender === 'M'
+            doc.setFillColor(isM ? 79 : 219, isM ? 70 : 39, isM ? 229 : 119)
+            doc.ellipse(dotX, dotY, dotR, dotR, 'F')
+          } else {
+            doc.setFillColor(255, 255, 255)
+            doc.setDrawColor(148, 163, 184)
+            doc.setLineWidth(0.25)
+            doc.ellipse(dotX, dotY, dotR, dotR, 'FD')
+          }
+          dotX += dotSpacing
+        }
+
+        // Lista de invitados de la mesa
+        let rowY = cardY + headerH + dotsBarH + 2
+        if (guests.length === 0) {
+          doc.setFont('helvetica', 'italic')
+          doc.setFontSize(7.5)
+          doc.setTextColor(148, 163, 184)
+          doc.text('Mesa sin invitados asignados', cardX + colW / 2, rowY + 2.5, { align: 'center', baseline: 'middle' })
+          rowY += 6.5
+        } else {
+          guests.forEach((g, idx) => {
+            if (idx % 2 === 1) {
+              doc.setFillColor(248, 250, 252)
+              doc.rect(cardX + 0.5, rowY - 1.5, colW - 1, rowH, 'F')
+            }
+
+            // Casilla de check
+            doc.setDrawColor(180, 190, 205)
+            doc.setLineWidth(0.25)
+            doc.rect(cardX + 3, rowY - 0.5, 2.8, 2.8)
+
+            // Indicador H / M
+            const isM = g.gender === 'M'
+            doc.setFillColor(isM ? 79 : 219, isM ? 70 : 39, isM ? 229 : 119)
+            doc.ellipse(cardX + 9.2, rowY + 0.9, 1.5, 1.5, 'F')
+            doc.setFont('helvetica', 'bold')
+            doc.setFontSize(4.2)
+            doc.setTextColor(255, 255, 255)
+            doc.text(isM ? 'H' : 'M', cardX + 9.2, rowY + 1.05, { align: 'center', baseline: 'middle' })
+
+            // Número de silla + Nombre
+            doc.setFont('helvetica', 'normal')
+            doc.setFontSize(7.2)
+            doc.setTextColor(100, 116, 139)
+            doc.text(`${idx + 1}.`, cardX + 12.2, rowY + 1.1, { baseline: 'middle' })
+
+            doc.setTextColor(30, 41, 59)
+            const nameText = fitText(g.name, colW - 20, 7.6, 'bold')
+            doc.text(nameText, cardX + 17.5, rowY + 1.1, { baseline: 'middle' })
+
+            rowY += rowH
+          })
+        }
+
+        // Pie de lugares libres si aplica
+        if (freeSeats > 0) {
+          doc.setFillColor(255, 251, 235)
+          doc.rect(cardX + 0.5, cardY + cardH - footerH - 0.5, colW - 1, footerH, 'F')
+          doc.setFont('helvetica', 'bold')
+          doc.setFontSize(7)
+          doc.setTextColor(180, 83, 9)
+          doc.text(
+            `+ ${freeSeats} ${freeSeats === 1 ? 'lugar disponible' : 'lugares disponibles'}`,
+            cardX + colW / 2,
+            cardY + cardH - footerH / 2 - 0.3,
+            { align: 'center', baseline: 'middle' }
+          )
+        }
+
+        curY += cardH + 4
+      })
+
+      // Tarjeta adicional de invitados confirmados SIN MESA (si existen)
+      if (unassignedConfirmed.length > 0) {
+        const chunkSize = 26
+        for (let start = 0; start < unassignedConfirmed.length; start += chunkSize) {
+          const chunk = unassignedConfirmed.slice(start, start + chunkSize)
+          const rowH = 4.6
+          const cardH = 9.5 + chunk.length * rowH + 4
+          advancePosition(cardH)
+
+          const cardX = 10 + colIdx * (colW + colGap)
+          const cardY = curY
+
+          doc.setFillColor(255, 255, 255)
+          doc.setDrawColor(220, 38, 38)
+          doc.setLineWidth(0.35)
+          doc.roundedRect(cardX, cardY, colW, cardH, 2.2, 2.2, 'FD')
+
+          doc.setFillColor(220, 38, 38)
+          doc.roundedRect(cardX, cardY, colW, 9.5, 2.2, 2.2, 'F')
+          doc.rect(cardX, cardY + 7.3, colW, 2.2, 'F')
+
+          doc.setFont('helvetica', 'bold')
+          doc.setFontSize(8)
+          doc.setTextColor(255, 255, 255)
+          const labelSuffix = start > 0 ? ' (cont.)' : ''
+          doc.text(`SIN MESA ASIGNADA (${unassignedConfirmed.length})${labelSuffix}`, cardX + 3, cardY + 4.9, { baseline: 'middle' })
+
+          let rowY = cardY + 12
+          chunk.forEach((g, idx) => {
+            doc.setFont('helvetica', 'normal')
+            doc.setFontSize(7.4)
+            doc.setTextColor(127, 29, 29)
+            const txt = fitText(`${start + idx + 1}. ${g.name}`, colW - 6, 7.4, 'normal')
+            doc.text(txt, cardX + 3, rowY + 0.5, { baseline: 'middle' })
+            rowY += rowH
+          })
+
+          curY += cardH + 4
+        }
+      }
+    }
+
+    // =========================================================================
+    // ENLACES INTERACTIVOS EN PÁGINA 1 Y NUMERACIÓN DE PÁGINAS
+    // =========================================================================
+    const totalPages = doc.getNumberOfPages()
+
+    doc.setPage(1)
+    tableLinkRects.forEach(rect => {
+      const targetPage = tablePageMap[rect.tableId]
+      if (targetPage && targetPage <= totalPages) {
+        doc.link(rect.x, rect.y, rect.w, rect.h, { pageNumber: targetPage })
+      }
+    })
+
+    for (let i = 1; i <= totalPages; i++) {
+      doc.setPage(i)
+      doc.setFont('helvetica', 'bold')
+      doc.setFontSize(7.2)
+      doc.setTextColor(100, 116, 139)
+      if (i === 1) {
+        doc.text(`Página 1 de ${totalPages}`, 283, 195.2, { align: 'right', baseline: 'middle' })
+      } else {
+        doc.text(`Página ${i} de ${totalPages}`, 285, 204.5, { align: 'right' })
+      }
+    }
+
     const pdfBlob = doc.output('blob')
     const pdfUrl = URL.createObjectURL(pdfBlob)
-    window.open(pdfUrl, '_blank')
+    const opened = window.open(pdfUrl, '_blank')
+    if (!opened) {
+      doc.save('Croquis_Interactivo_Mesas_M&O.pdf')
+    }
   }
 
   const getShapeLabel = (shape: string) => {
