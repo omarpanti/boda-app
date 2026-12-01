@@ -7,6 +7,116 @@ type Guest = { id: number, name: string, gender: string, tableId: number | null,
 type Table = { id: number, number: number | null, name: string, capacity: number, shape: string, x_position: number, y_position: number, rotation: number, guests: Guest[] }
 type LayoutElement = { id: number, type: string, name: string, width: number, height: number, x_position: number, y_position: number, rotation: number }
 
+const SEAT_SIZE = 24
+const SEAT_RADIUS = SEAT_SIZE / 2
+const SEAT_BORDER_GAP = 7
+const SEAT_OFFSET = SEAT_RADIUS + SEAT_BORDER_GAP // 19px desde la orilla de la mesa al centro de la silla
+const MIN_SEAT_PITCH = 28 // 24px silla + 4px separación mínima entre sillas
+const CORNER_INSET = 8 // Margen para evitar esquinas redondeadas en mesas cuadradas/rectangulares
+
+function getTableGeometry(shape: string, capacity: number, seatedCount = 0): {
+  width: number
+  height: number
+  seatExtent: number
+  seats: { x: number; y: number }[]
+} {
+  const total = Math.max(1, capacity, seatedCount)
+  const seats: { x: number; y: number }[] = []
+  const seatExtent = SEAT_OFFSET + SEAT_RADIUS // 31px total fuera de la orilla de la mesa
+
+  if (shape === 'ROUND') {
+    const minRingR = total <= 1 ? 0 : (total * MIN_SEAT_PITCH) / (2 * Math.PI)
+    const diameter = Math.max(100, Math.ceil((minRingR - SEAT_OFFSET) * 2))
+    const cx = diameter / 2
+    const cy = diameter / 2
+    const ringR = diameter / 2 + SEAT_OFFSET
+    for (let i = 0; i < total; i++) {
+      const angle = (i / total) * 2 * Math.PI - Math.PI / 2
+      seats.push({
+        x: cx + Math.cos(angle) * ringR,
+        y: cy + Math.sin(angle) * ringR
+      })
+    }
+    return { width: diameter, height: diameter, seatExtent, seats }
+  }
+
+  let top = 0
+  let bottom = 0
+  let left = 0
+  let right = 0
+  let width = 100
+  let height = 100
+
+  if (shape === 'SQUARE') {
+    const base = Math.floor(total / 4)
+    const rem = total % 4
+    top = base + (rem >= 1 ? 1 : 0)
+    bottom = base + (rem >= 2 ? 1 : 0)
+    right = base + (rem >= 3 ? 1 : 0)
+    left = base
+    const maxSide = Math.max(top, bottom, left, right)
+    const side = Math.max(100, maxSide > 1 ? maxSide * MIN_SEAT_PITCH + CORNER_INSET * 2 : 100)
+    width = side
+    height = side
+  } else {
+    // RECTANGULAR (ancho >= alto sin rotar; lados largos reciben más lugares y cabeceras son simétricas)
+    if (total === 1) {
+      top = 1
+    } else if (total === 2) {
+      top = 1
+      bottom = 1
+    } else if (total === 3) {
+      top = 2
+      bottom = 1
+    } else if (total === 4) {
+      top = 2
+      bottom = 2
+    } else if (total === 5) {
+      top = 2
+      bottom = 2
+      right = 1
+    } else {
+      const shortEnds = total >= 23 ? 3 : total >= 14 ? 2 : 1
+      left = shortEnds
+      right = shortEnds
+      const rem = total - (left + right)
+      top = Math.ceil(rem / 2)
+      bottom = Math.floor(rem / 2)
+    }
+    const maxLong = Math.max(top, bottom)
+    const maxShort = Math.max(left, right)
+    width = Math.max(140, maxLong > 1 ? maxLong * MIN_SEAT_PITCH + CORNER_INSET * 2 : 140)
+    height = Math.max(80, maxShort > 1 ? maxShort * MIN_SEAT_PITCH + CORNER_INSET * 2 : 80)
+  }
+
+  const placeAlongEdge = (count: number, start: number, end: number) => {
+    const coords: number[] = []
+    for (let j = 0; j < count; j++) {
+      coords.push(start + ((j + 0.5) / count) * (end - start))
+    }
+    return coords
+  }
+
+  // Borde superior (izq -> der)
+  for (const x of placeAlongEdge(top, CORNER_INSET, width - CORNER_INSET)) {
+    seats.push({ x, y: -SEAT_OFFSET })
+  }
+  // Borde derecho (arriba -> abajo)
+  for (const y of placeAlongEdge(right, CORNER_INSET, height - CORNER_INSET)) {
+    seats.push({ x: width + SEAT_OFFSET, y })
+  }
+  // Borde inferior (der -> izq)
+  for (const x of placeAlongEdge(bottom, CORNER_INSET, width - CORNER_INSET).reverse()) {
+    seats.push({ x, y: height + SEAT_OFFSET })
+  }
+  // Borde izquierdo (abajo -> arriba)
+  for (const y of placeAlongEdge(left, CORNER_INSET, height - CORNER_INSET).reverse()) {
+    seats.push({ x: -SEAT_OFFSET, y })
+  }
+
+  return { width, height, seatExtent, seats }
+}
+
 export default function TablesClient({ initialTables, initialGuests, initialLayout }: { initialTables: Table[], initialGuests: Guest[], initialLayout: LayoutElement[] }) {
   const [newTableNumber, setNewTableNumber] = useState<number | ''>('')
   const [newTableName, setNewTableName] = useState('')
@@ -84,14 +194,14 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
     })
 
     initialTables.forEach(t => {
-      const isRect = t.shape === 'RECTANGULAR'
-      const w = isRect ? 140 : 100
-      const h = isRect ? 80 : 100
+      const geom = getTableGeometry(t.shape, t.capacity, t.guests.length)
+      const w = geom.width
+      const h = geom.height
       const p = getPos('TABLE', t.id, t.x_position, t.y_position, w, h, t.rotation || 0)
       const isRotated90 = (p.r % 180) !== 0
       const cx = p.x + w / 2
       const cy = p.y + h / 2
-      const seatHalo = 34 // Espacio reservado para las sillas alrededor de cada mesa
+      const seatHalo = geom.seatExtent + 4 // Espacio reservado para las sillas alrededor de cada mesa
       const effW = (isRotated90 ? h : w) + seatHalo * 2
       const effH = (isRotated90 ? w : h) + seatHalo * 2
       minX = Math.min(minX, cx - effW / 2)
@@ -349,52 +459,37 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
       const cy = py + ph / 2
 
       const seatedCount = t.guests.length
-      const totalSeats = Math.max(t.capacity, seatedCount)
+      const geom = getTableGeometry(t.shape, t.capacity, seatedCount)
       const palette = getTableStatusPalette(seatedCount, t.capacity)
 
-      // Calcular posiciones de todas las sillas alrededor de la mesa (respetando forma y rotación)
-      const seatOffsetPx = 17
-      const rxPx = el.w / 2 + seatOffsetPx
-      const ryPx = el.h / 2 + seatOffsetPx
+      // Usar la misma geometría exacta y alineada que el plano interactivo (respetando forma, tamaño y rotación)
       const rad = ((el.r || 0) * Math.PI) / 180
       const cosR = Math.cos(rad)
       const sinR = Math.sin(rad)
 
-      const seatCoords: { x: number; y: number; guest?: Guest }[] = []
-      for (let i = 0; i < totalSeats; i++) {
-        const angle = (i / totalSeats) * 2 * Math.PI - Math.PI / 2
-        let dx = 0
-        let dy = 0
-        if (t.shape === 'ROUND') {
-          dx = Math.cos(angle) * rxPx
-          dy = Math.sin(angle) * ryPx
-        } else {
-          const cos = Math.cos(angle)
-          const sin = Math.sin(angle)
-          const factor = 1 / Math.max(Math.abs(cos), Math.abs(sin))
-          dx = cos * factor * rxPx
-          dy = sin * factor * ryPx
-        }
+      const seatCoords: { x: number; y: number; guest?: Guest }[] = geom.seats.map((s, i) => {
+        const dx = s.x - geom.width / 2
+        const dy = s.y - geom.height / 2
         const rotDx = dx * cosR - dy * sinR
         const rotDy = dx * sinR + dy * cosR
-        seatCoords.push({
+        return {
           x: cx + rotDx * scale,
           y: cy + rotDy * scale,
           guest: t.guests[i]
-        })
-      }
+        }
+      })
 
-      // Calcular radio óptimo de silla para que nunca se encimen
+      // Radio óptimo de silla basado en la separación real entre sillas para que nunca se encimen ni monten la mesa
       let minSeatDist = 999
       if (seatCoords.length > 1) {
         for (let i = 0; i < seatCoords.length; i++) {
-          const a = seatCoords[i]
-          const b = seatCoords[(i + 1) % seatCoords.length]
-          const dist = Math.hypot(b.x - a.x, b.y - a.y)
-          if (dist < minSeatDist) minSeatDist = dist
+          for (let j = i + 1; j < seatCoords.length; j++) {
+            const dist = Math.hypot(seatCoords[j].x - seatCoords[i].x, seatCoords[j].y - seatCoords[i].y)
+            if (dist < minSeatDist) minSeatDist = dist
+          }
         }
       }
-      const seatRadius = Math.max(1.05, Math.min(2.35, minSeatDist * 0.4, 10.5 * scale))
+      const seatRadius = Math.max(1.05, Math.min(2.35, minSeatDist * 0.42, (SEAT_RADIUS - 0.5) * scale))
 
       // Sombra sutil de la mesa
       doc.setFillColor(226, 232, 240)
@@ -1519,47 +1614,29 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
     }, willEnterFullscreen ? 400 : 100);
   }
 
-  const renderSeats = (table: Table) => {
-    const seats = []
-    const total = table.capacity
-    const tableW = table.shape === 'RECTANGULAR' ? 130 : 90
-    const tableH = table.shape === 'RECTANGULAR' ? 70 : 90
-    const centerX = tableW / 2
-    const centerY = tableH / 2
-    const radiusX = (tableW / 2) + 16 
-    const radiusY = (tableH / 2) + 16
-
-    for (let i = 0; i < total; i++) {
+  const renderSeats = (table: Table, geom: ReturnType<typeof getTableGeometry>, rot: number) => {
+    return geom.seats.map((pos, i) => {
       const guest = table.guests[i]
-      let x = 0, y = 0
-      
-      if (table.shape === 'ROUND') {
-        const angle = (i / total) * 2 * Math.PI - Math.PI / 2
-        x = centerX + Math.cos(angle) * radiusX
-        y = centerY + Math.sin(angle) * radiusY
-      } else {
-        const angle = (i / total) * 2 * Math.PI - Math.PI / 2
-        const cos = Math.cos(angle)
-        const sin = Math.sin(angle)
-        const factor = 1 / Math.max(Math.abs(cos), Math.abs(sin))
-        x = centerX + (cos * factor) * radiusX
-        y = centerY + (sin * factor) * radiusY
-      }
-
-      seats.push(
-        <div 
+      return (
+        <div
           key={`seat-${table.id}-${i}`}
-          style={{ position: 'absolute', left: `${x}px`, top: `${y}px`, transform: 'translate(-50%, -50%)' }}
-          className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] shadow-[0_0_10px_rgba(0,0,0,0.5)] border-2 transition-colors
-            ${guest ? (guest.gender === 'M' ? (isLightMode ? 'bg-indigo-100 border-indigo-400 text-indigo-900' : 'bg-indigo-900 border-indigo-400 text-indigo-100') : (isLightMode ? 'bg-pink-100 border-pink-400 text-pink-900' : 'bg-pink-900 border-pink-400 text-pink-100')) 
+          style={{
+            position: 'absolute',
+            left: `${pos.x}px`,
+            top: `${pos.y}px`,
+            width: `${SEAT_SIZE}px`,
+            height: `${SEAT_SIZE}px`,
+            transform: `translate(-50%, -50%) rotate(${-rot}deg)`
+          }}
+          className={`pointer-events-auto rounded-full flex items-center justify-center text-[10px] shadow-[0_0_10px_rgba(0,0,0,0.5)] border-2 transition-all
+            ${guest ? (guest.gender === 'M' ? (isLightMode ? 'bg-indigo-100 border-indigo-400 text-indigo-900' : 'bg-indigo-900 border-indigo-400 text-indigo-100') : (isLightMode ? 'bg-pink-100 border-pink-400 text-pink-900' : 'bg-pink-900 border-pink-400 text-pink-100'))
                     : (isLightMode ? 'bg-slate-100 border-dashed border-slate-300 text-transparent' : 'bg-slate-800 border-dashed border-slate-600 text-transparent')}`}
-          title={guest ? guest.name : 'Silla vacía'}
+          title={guest ? `${guest.name} (Lugar ${i + 1})` : `Lugar ${i + 1} disponible`}
         >
           {guest ? (guest.gender === 'M' ? '👨' : '👩') : ''}
         </div>
       )
-    }
-    return seats
+    })
   }
 
   return (
@@ -1770,13 +1847,17 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
           {/* RENDER ELEMENTS */}
           {initialTables.map(table => {
             const isRect = table.shape === 'RECTANGULAR'
-            const tableW = isRect ? 140 : 100
-            const tableH = isRect ? 80 : 100
+            const geom = getTableGeometry(table.shape, table.capacity, table.guests.length)
+            const tableW = geom.width
+            const tableH = geom.height
             
             const override = positionOverrides[`TABLE_${table.id}`]
             const xPos = override ? override.x : table.x_position
             const yPos = override ? override.y : table.y_position
             const rot  = override && override.r !== undefined ? override.r : (table.rotation || 0)
+            const isRotated90 = (rot % 180) !== 0
+            const visualW = isRotated90 ? tableH : tableW
+            const visualH = isRotated90 ? tableW : tableH
             const isSelected = selectedItem?.type === 'TABLE' && selectedItem.id === table.id
             
             return (
@@ -1798,38 +1879,55 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
                 style={{ 
                   position: 'absolute', left: `${xPos}px`, top: `${yPos}px`, 
                   width: `${tableW}px`, height: `${tableH}px`, zIndex: isSelected ? 30 : 20,
-                  transform: `rotate(${rot}deg)`,
                   touchAction: 'none'
                 }}
-                className="select-none"
+                className="select-none pointer-events-none"
               >
-                {/* Table Surface */}
+                {/* Rotated Table Surface & Seats */}
                 <div
-                  onClick={(e) => { e.stopPropagation(); setSelectedItem({type: 'TABLE', id: table.id}) }}
-                  className={`border-2 flex flex-col items-center justify-center p-2 cursor-grab shadow-[0_10px_30px_rgba(0,0,0,0.5)] absolute inset-0 group transition-all duration-200
-                    ${table.shape === 'ROUND' ? 'rounded-full' : 'rounded-2xl'}
-                    ${isLightMode ? 'bg-white shadow-[0_4px_20px_rgba(0,0,0,0.1)]' : 'bg-slate-800'}
-                    ${isSelected ? 'border-indigo-500 shadow-[0_0_0_4px_rgba(99,102,241,0.3)]' : (isLightMode ? 'border-slate-300 hover:border-slate-400' : 'border-slate-600 hover:border-slate-400')}
-                  `}
+                  className="w-full h-full relative"
+                  style={{ transform: `rotate(${rot}deg)` }}
                 >
-                  <div className="text-center w-full pointer-events-none flex flex-col items-center">
-                    {table.number !== null && table.number !== undefined && <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full mb-1 ${isLightMode ? 'bg-slate-200 text-slate-700' : 'bg-slate-700 text-white'}`} style={{ transform: `rotate(${-rot}deg)`}}>#{table.number}</span>}
-                    <h3 className={`font-bold text-xs truncate max-w-[80%] ${isLightMode ? 'text-slate-800' : 'text-slate-200'}`} style={{ transform: `rotate(${-rot}deg)`}}>
-                      {table.name}
-                    </h3>
-                    <p className={`text-[10px] font-medium mt-0.5 ${isLightMode ? 'text-slate-500' : 'text-slate-400'}`} style={{ transform: `rotate(${-rot}deg)`}}>{table.guests.length}/{table.capacity}</p>
+                  {/* Table Surface */}
+                  <div
+                    onClick={(e) => { e.stopPropagation(); setSelectedItem({type: 'TABLE', id: table.id}) }}
+                    className={`pointer-events-auto border-2 flex items-center justify-center p-2 cursor-grab shadow-[0_10px_30px_rgba(0,0,0,0.5)] absolute inset-0 group transition-all duration-200
+                      ${table.shape === 'ROUND' ? 'rounded-full' : 'rounded-2xl'}
+                      ${isLightMode ? 'bg-white shadow-[0_4px_20px_rgba(0,0,0,0.1)]' : 'bg-slate-800'}
+                      ${isSelected ? 'border-indigo-500 shadow-[0_0_0_4px_rgba(99,102,241,0.3)]' : (isLightMode ? 'border-slate-300 hover:border-slate-400' : 'border-slate-600 hover:border-slate-400')}
+                    `}
+                  >
+                    <div
+                      className="text-center pointer-events-none flex flex-col items-center justify-center px-1"
+                      style={{
+                        transform: `rotate(${-rot}deg)`,
+                        width: `${Math.max(56, visualW - 10)}px`
+                      }}
+                    >
+                      {table.number !== null && table.number !== undefined && (
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full mb-0.5 ${isLightMode ? 'bg-slate-200 text-slate-700' : 'bg-slate-700 text-white'}`}>
+                          #{table.number}
+                        </span>
+                      )}
+                      <h3 className={`font-bold text-xs truncate w-full ${isLightMode ? 'text-slate-800' : 'text-slate-200'}`}>
+                        {table.name}
+                      </h3>
+                      <p className={`text-[10px] font-medium mt-0.5 ${isLightMode ? 'text-slate-500' : 'text-slate-400'}`}>
+                        {table.guests.length}/{table.capacity}
+                      </p>
+                    </div>
                   </div>
+                  
+                  {/* Seats */}
+                  {renderSeats(table, geom, rot)}
                 </div>
-                
-                {/* Seats */}
-                {renderSeats(table)}
 
-                {/* Modern Popover Menu */}
+                {/* Modern Popover Menu (siempre derecho y debajo de las sillas inferiores) */}
                 {isSelected && (
                   <div 
-                    className="absolute -bottom-16 left-1/2 transform -translate-x-1/2 bg-slate-900/95 backdrop-blur-xl shadow-2xl rounded-2xl border border-white/10 p-2 flex items-center gap-2 z-50 context-menu animate-in zoom-in-95 duration-100"
+                    className="pointer-events-auto absolute left-1/2 -translate-x-1/2 bg-slate-900/95 backdrop-blur-xl shadow-2xl rounded-2xl border border-white/10 p-2 flex items-center gap-2 z-50 context-menu animate-in zoom-in-95 duration-100"
                     onClick={(e) => e.stopPropagation()}
-                    style={{ transform: `translate(-50%, 0) rotate(${-rot}deg)` }}
+                    style={{ top: `calc(50% + ${visualH / 2 + geom.seatExtent + 10}px)` }}
                   >
                     <select
                       onChange={async (e) => {
