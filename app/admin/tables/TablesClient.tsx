@@ -18,11 +18,11 @@ function getTableGeometry(shape: string, capacity: number, seatedCount = 0): {
   width: number
   height: number
   seatExtent: number
-  seats: { x: number; y: number }[]
+  seats: { x: number; y: number; outwardDeg: number }[]
 } {
   const total = Math.max(1, capacity, seatedCount)
-  const seats: { x: number; y: number }[] = []
-  const seatExtent = SEAT_OFFSET + SEAT_RADIUS // 31px total fuera de la orilla de la mesa
+  const seats: { x: number; y: number; outwardDeg: number }[] = []
+  const seatExtent = SEAT_OFFSET + SEAT_RADIUS + 4 // 35px total fuera de la orilla (incluye respaldo de silla)
 
   if (shape === 'ROUND') {
     const minRingR = total <= 1 ? 0 : (total * MIN_SEAT_PITCH) / (2 * Math.PI)
@@ -34,7 +34,8 @@ function getTableGeometry(shape: string, capacity: number, seatedCount = 0): {
       const angle = (i / total) * 2 * Math.PI - Math.PI / 2
       seats.push({
         x: cx + Math.cos(angle) * ringR,
-        y: cy + Math.sin(angle) * ringR
+        y: cy + Math.sin(angle) * ringR,
+        outwardDeg: (angle * 180) / Math.PI + 90
       })
     }
     return { width: diameter, height: diameter, seatExtent, seats }
@@ -97,21 +98,21 @@ function getTableGeometry(shape: string, capacity: number, seatedCount = 0): {
     return coords
   }
 
-  // Borde superior (izq -> der)
+  // Borde superior (izq -> der) - respaldo mirando hacia arriba (0°)
   for (const x of placeAlongEdge(top, CORNER_INSET, width - CORNER_INSET)) {
-    seats.push({ x, y: -SEAT_OFFSET })
+    seats.push({ x, y: -SEAT_OFFSET, outwardDeg: 0 })
   }
-  // Borde derecho (arriba -> abajo)
+  // Borde derecho (arriba -> abajo) - respaldo mirando hacia la derecha (90°)
   for (const y of placeAlongEdge(right, CORNER_INSET, height - CORNER_INSET)) {
-    seats.push({ x: width + SEAT_OFFSET, y })
+    seats.push({ x: width + SEAT_OFFSET, y, outwardDeg: 90 })
   }
-  // Borde inferior (der -> izq)
+  // Borde inferior (der -> izq) - respaldo mirando hacia abajo (180°)
   for (const x of placeAlongEdge(bottom, CORNER_INSET, width - CORNER_INSET).reverse()) {
-    seats.push({ x, y: height + SEAT_OFFSET })
+    seats.push({ x, y: height + SEAT_OFFSET, outwardDeg: 180 })
   }
-  // Borde izquierdo (abajo -> arriba)
+  // Borde izquierdo (abajo -> arriba) - respaldo mirando hacia la izquierda (270°)
   for (const y of placeAlongEdge(left, CORNER_INSET, height - CORNER_INSET).reverse()) {
-    seats.push({ x: -SEAT_OFFSET, y })
+    seats.push({ x: -SEAT_OFFSET, y, outwardDeg: 270 })
   }
 
   return { width, height, seatExtent, seats }
@@ -142,11 +143,36 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
   // UI State
   const [isDrawerOpen, setIsDrawerOpen] = useState(false)
   const [showAddMenu, setShowAddMenu] = useState(false)
-  
+  const [hoveredTableInfo, setHoveredTableInfo] = useState<{
+    tableId: number
+    rect: { left: number; right: number; top: number; bottom: number }
+    hoveredGuestId: number | null
+  } | null>(null)
+
   const containerRef = useRef<HTMLDivElement>(null)
   const wrapperRef = useRef<HTMLDivElement>(null)
+  const tableElRefs = useRef<Record<number, HTMLDivElement | null>>({})
   const [isPanning, setIsPanning] = useState(false)
   const [panStart, setPanStart] = useState({ x: 0, y: 0 })
+
+  const showTableHoverCard = (tableId: number, hoveredGuestId: number | null = null) => {
+    if (dragRef.current || isPanning || editingTable) return
+    const wrapperEl = wrapperRef.current
+    const tableEl = tableElRefs.current[tableId]
+    if (!wrapperEl || !tableEl) return
+    const wr = wrapperEl.getBoundingClientRect()
+    const tr = tableEl.getBoundingClientRect()
+    setHoveredTableInfo({
+      tableId,
+      rect: {
+        left: tr.left - wr.left,
+        right: tr.right - wr.left,
+        top: tr.top - wr.top,
+        bottom: tr.bottom - wr.top
+      },
+      hoveredGuestId
+    })
+  }
 
   const dragRef = useRef<{
     id: number
@@ -1364,6 +1390,7 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
   }
 
   const openEditTableModal = (table: Table) => {
+    setHoveredTableInfo(null)
     setEditingTable(table)
     setEditTableNumber(table.number !== null && table.number !== undefined ? table.number : '')
     setEditTableName(table.name)
@@ -1458,6 +1485,7 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
       pointerId: e.pointerId
     }
     
+    setHoveredTableInfo(null)
     setSelectedItem({ type, id })
   }
 
@@ -1547,6 +1575,7 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
   const handleCanvasPointerDown = (e: React.PointerEvent) => {
     if ((e.target as HTMLElement).closest('button, select, .context-menu')) return
     setSelectedItem(null)
+    setHoveredTableInfo(null)
     setShowAddMenu(false)
     setIsPanning(true)
     setPanStart({ x: e.clientX, y: e.clientY })
@@ -1617,23 +1646,56 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
   const renderSeats = (table: Table, geom: ReturnType<typeof getTableGeometry>, rot: number) => {
     return geom.seats.map((pos, i) => {
       const guest = table.guests[i]
+      const isSeatHovered = Boolean(
+        guest &&
+        hoveredTableInfo?.tableId === table.id &&
+        hoveredTableInfo.hoveredGuestId === guest.id
+      )
       return (
         <div
           key={`seat-${table.id}-${i}`}
+          onMouseEnter={() => showTableHoverCard(table.id, guest ? guest.id : null)}
           style={{
             position: 'absolute',
             left: `${pos.x}px`,
             top: `${pos.y}px`,
             width: `${SEAT_SIZE}px`,
             height: `${SEAT_SIZE}px`,
-            transform: `translate(-50%, -50%) rotate(${-rot}deg)`
+            transform: `translate(-50%, -50%) rotate(${pos.outwardDeg}deg)`
           }}
-          className={`pointer-events-auto rounded-full flex items-center justify-center text-[10px] shadow-[0_0_10px_rgba(0,0,0,0.5)] border-2 transition-all
-            ${guest ? (guest.gender === 'M' ? (isLightMode ? 'bg-indigo-100 border-indigo-400 text-indigo-900' : 'bg-indigo-900 border-indigo-400 text-indigo-100') : (isLightMode ? 'bg-pink-100 border-pink-400 text-pink-900' : 'bg-pink-900 border-pink-400 text-pink-100'))
-                    : (isLightMode ? 'bg-slate-100 border-dashed border-slate-300 text-transparent' : 'bg-slate-800 border-dashed border-slate-600 text-transparent')}`}
-          title={guest ? `${guest.name} (Lugar ${i + 1})` : `Lugar ${i + 1} disponible`}
+          className="pointer-events-auto flex items-center justify-center"
         >
-          {guest ? (guest.gender === 'M' ? '👨' : '👩') : ''}
+          {/* Respaldo curvo de silla en madera mirando hacia afuera de la mesa */}
+          <span
+            className="absolute -top-[4px] left-1/2 -translate-x-1/2 w-[20px] h-[5px] rounded-t-full pointer-events-none"
+            style={{
+              background: isLightMode
+                ? 'linear-gradient(180deg, #b88454 0%, #7d4e29 100%)'
+                : 'linear-gradient(180deg, #a77142 0%, #5c3519 100%)',
+              border: '1px solid rgba(255, 224, 180, 0.35)',
+              boxShadow: '0 -1px 3px rgba(0,0,0,0.45)'
+            }}
+          />
+
+          {/* Asiento / cojín de la silla */}
+          <div
+            className={`w-full h-full rounded-full flex items-center justify-center text-[10px] border-2 transition-all
+              ${isSeatHovered ? 'scale-110 ring-2 ring-amber-300/90' : ''}
+              ${guest
+                ? (guest.gender === 'M'
+                  ? (isLightMode ? 'bg-indigo-100 border-indigo-500 text-indigo-900 shadow-[0_2px_6px_rgba(30,20,10,0.3)]' : 'bg-indigo-900/95 border-indigo-400 text-indigo-100 shadow-[0_2px_8px_rgba(0,0,0,0.65)]')
+                  : (isLightMode ? 'bg-pink-100 border-pink-500 text-pink-900 shadow-[0_2px_6px_rgba(30,20,10,0.3)]' : 'bg-pink-900/95 border-pink-400 text-pink-100 shadow-[0_2px_8px_rgba(0,0,0,0.65)]'))
+                : (isLightMode
+                  ? 'bg-amber-50/95 border-dashed border-amber-800/40 text-transparent shadow-[0_2px_4px_rgba(30,20,10,0.18)]'
+                  : 'bg-[#2a1d14]/90 border-dashed border-amber-200/35 text-transparent shadow-[0_2px_6px_rgba(0,0,0,0.5)]')}`}
+          >
+            <span
+              className="leading-none select-none"
+              style={{ transform: `rotate(${-(rot + pos.outwardDeg)}deg)` }}
+            >
+              {guest ? (guest.gender === 'M' ? '👨' : '👩') : ''}
+            </span>
+          </div>
         </div>
       )
     })
@@ -1820,6 +1882,7 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
       {/* FULLSCREEN CANVAS */}
       <div 
         ref={containerRef}
+        onScroll={() => { if (hoveredTableInfo) setHoveredTableInfo(null) }}
         onPointerDown={handleCanvasPointerDown}
         onPointerMove={handleCanvasPointerMove}
         onPointerUp={handleCanvasPointerUp}
@@ -1859,6 +1922,19 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
             const visualW = isRotated90 ? tableH : tableW
             const visualH = isRotated90 ? tableW : tableH
             const isSelected = selectedItem?.type === 'TABLE' && selectedItem.id === table.id
+            const isHovered = hoveredTableInfo?.tableId === table.id
+            const isFull = table.guests.length >= table.capacity && table.capacity > 0
+            const hasGuests = table.guests.length > 0
+            const woodBackground = isLightMode
+              ? 'radial-gradient(circle at 30% 25%, rgba(255, 244, 224, 0.45), transparent 65%), repeating-linear-gradient(92deg, rgba(112, 62, 24, 0.08) 0px, rgba(112, 62, 24, 0.08) 2px, transparent 2px, transparent 6px), linear-gradient(145deg, #c99765 0%, #a57143 52%, #7f4f28 100%)'
+              : 'radial-gradient(circle at 28% 22%, rgba(214, 162, 108, 0.32), transparent 62%), repeating-linear-gradient(92deg, rgba(255, 226, 186, 0.05) 0px, rgba(255, 226, 186, 0.05) 2px, rgba(32, 14, 4, 0.16) 2px, rgba(32, 14, 4, 0.16) 6px), linear-gradient(145deg, #8f5c34 0%, #6b4122 52%, #4a2a14 100%)'
+            const woodBoxShadow = isSelected
+              ? 'inset 0 2px 5px rgba(255,232,198,0.35), inset 0 -3px 7px rgba(20,9,2,0.6), 0 0 0 4px rgba(251,191,36,0.35), 0 14px 28px rgba(0,0,0,0.65)'
+              : isHovered
+                ? 'inset 0 2px 5px rgba(255,232,198,0.35), inset 0 -3px 7px rgba(20,9,2,0.55), 0 0 0 3px rgba(245,158,11,0.28), 0 14px 28px rgba(0,0,0,0.6)'
+                : isLightMode
+                  ? 'inset 0 2px 4px rgba(255,244,225,0.45), inset 0 -3px 6px rgba(68,36,12,0.38), 0 8px 20px rgba(35,20,10,0.24)'
+                  : 'inset 0 2px 4px rgba(255,228,190,0.28), inset 0 -3px 6px rgba(20,9,2,0.58), 0 12px 26px rgba(0,0,0,0.68)'
             
             return (
               <div 
@@ -1878,47 +1954,67 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
                 }}
                 style={{ 
                   position: 'absolute', left: `${xPos}px`, top: `${yPos}px`, 
-                  width: `${tableW}px`, height: `${tableH}px`, zIndex: isSelected ? 30 : 20,
+                  width: `${tableW}px`, height: `${tableH}px`, zIndex: isSelected ? 30 : isHovered ? 25 : 20,
                   touchAction: 'none'
                 }}
                 className="select-none pointer-events-none"
               >
                 {/* Rotated Table Surface & Seats */}
                 <div
+                  ref={(el) => { tableElRefs.current[table.id] = el }}
                   className="w-full h-full relative"
                   style={{ transform: `rotate(${rot}deg)` }}
+                  onMouseEnter={() => showTableHoverCard(table.id, null)}
+                  onMouseLeave={() => setHoveredTableInfo(prev => (prev?.tableId === table.id ? null : prev))}
                 >
-                  {/* Table Surface */}
+                  {/* Realistic Wooden Banquet Table Surface */}
                   <div
                     onClick={(e) => { e.stopPropagation(); setSelectedItem({type: 'TABLE', id: table.id}) }}
-                    className={`pointer-events-auto border-2 flex items-center justify-center p-2 cursor-grab shadow-[0_10px_30px_rgba(0,0,0,0.5)] absolute inset-0 group transition-all duration-200
+                    style={{
+                      background: woodBackground,
+                      boxShadow: woodBoxShadow
+                    }}
+                    className={`pointer-events-auto border-2 flex items-center justify-center p-2 cursor-grab absolute inset-0 group transition-all duration-200
                       ${table.shape === 'ROUND' ? 'rounded-full' : 'rounded-2xl'}
-                      ${isLightMode ? 'bg-white shadow-[0_4px_20px_rgba(0,0,0,0.1)]' : 'bg-slate-800'}
-                      ${isSelected ? 'border-indigo-500 shadow-[0_0_0_4px_rgba(99,102,241,0.3)]' : (isLightMode ? 'border-slate-300 hover:border-slate-400' : 'border-slate-600 hover:border-slate-400')}
+                      ${isSelected ? 'border-amber-300' : isHovered ? 'border-amber-400/90' : (isLightMode ? 'border-[#6d4120]' : 'border-[#b88454]/80')}
                     `}
                   >
+                    {/* Filete decorativo interior tallado en la madera */}
                     <div
-                      className="text-center pointer-events-none flex flex-col items-center justify-center px-1"
+                      className={`absolute inset-[5px] border pointer-events-none ${table.shape === 'ROUND' ? 'rounded-full' : 'rounded-xl'} ${isLightMode ? 'border-amber-100/45' : 'border-amber-200/25'}`}
+                    />
+
+                    {/* Etiqueta central con alto contraste sobre la madera */}
+                    <div
+                      className="text-center pointer-events-none flex flex-col items-center justify-center px-1 relative z-10"
                       style={{
                         transform: `rotate(${-rot}deg)`,
-                        width: `${Math.max(56, visualW - 10)}px`
+                        width: `${Math.max(58, visualW - 12)}px`
                       }}
                     >
                       {table.number !== null && table.number !== undefined && (
-                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full mb-0.5 ${isLightMode ? 'bg-slate-200 text-slate-700' : 'bg-slate-700 text-white'}`}>
+                        <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full mb-0.5 bg-black/45 text-amber-100 border border-amber-200/35 shadow-sm">
                           #{table.number}
                         </span>
                       )}
-                      <h3 className={`font-bold text-xs truncate w-full ${isLightMode ? 'text-slate-800' : 'text-slate-200'}`}>
+                      <h3 className="font-bold text-xs truncate w-full text-amber-50 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
                         {table.name}
                       </h3>
-                      <p className={`text-[10px] font-medium mt-0.5 ${isLightMode ? 'text-slate-500' : 'text-slate-400'}`}>
+                      <span
+                        className={`inline-flex items-center gap-1 text-[10px] font-bold mt-1 px-2 py-0.5 rounded-full shadow-sm border
+                          ${isFull
+                            ? 'bg-emerald-950/75 text-emerald-200 border-emerald-400/40'
+                            : hasGuests
+                              ? 'bg-amber-950/75 text-amber-200 border-amber-400/40'
+                              : 'bg-black/45 text-stone-300 border-white/20'}`}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full ${isFull ? 'bg-emerald-400' : hasGuests ? 'bg-amber-400' : 'bg-stone-400'}`} />
                         {table.guests.length}/{table.capacity}
-                      </p>
+                      </span>
                     </div>
                   </div>
                   
-                  {/* Seats */}
+                  {/* Realistic Seats with Wood Backrests */}
                   {renderSeats(table, geom, rot)}
                 </div>
 
@@ -2085,6 +2181,152 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
         </div>
       </div>
       
+      {/* FLOATING HOVER CARD: LISTADO DE INVITADOS DE LA MESA */}
+      {(() => {
+        if (!hoveredTableInfo || dragRef.current || isPanning || editingTable) return null
+        const hoveredTable = initialTables.find(t => t.id === hoveredTableInfo.tableId)
+        if (!hoveredTable) return null
+
+        const wrapperW = wrapperRef.current?.clientWidth || 1200
+        const wrapperH = wrapperRef.current?.clientHeight || 800
+        const guests = hoveredTable.guests
+        const isTwoCols = guests.length > 9
+        const cardW = isTwoCols ? 360 : 272
+        const rowsCount = Math.max(1, Math.ceil(guests.length / (isTwoCols ? 2 : 1)))
+        const estH = Math.min(430, 126 + rowsCount * 26)
+
+        const { left, right, top, bottom } = hoveredTableInfo.rect
+        const centerY = (top + bottom) / 2
+        const gap = Math.round(36 * zoom) + 14
+
+        let cardLeft = right + gap
+        if (cardLeft + cardW > wrapperW - 14) {
+          cardLeft = left - cardW - gap
+        }
+        if (cardLeft < 14) {
+          cardLeft = Math.max(14, Math.min(wrapperW - cardW - 14, (left + right) / 2 - cardW / 2))
+        }
+
+        const cardTop = Math.max(72, Math.min(wrapperH - estH - 14, centerY - estH / 2))
+
+        const seated = guests.length
+        const freeSeats = Math.max(0, hoveredTable.capacity - seated)
+        const pct = hoveredTable.capacity > 0 ? Math.min(100, Math.round((seated / hoveredTable.capacity) * 100)) : 0
+        const menCount = guests.filter(g => g.gender === 'M').length
+        const womenCount = guests.filter(g => g.gender === 'F').length
+        const isFull = seated >= hoveredTable.capacity && hoveredTable.capacity > 0
+
+        return (
+          <div
+            style={{
+              position: 'absolute',
+              left: `${cardLeft}px`,
+              top: `${cardTop}px`,
+              width: `${cardW}px`
+            }}
+            className="pointer-events-none z-[65] rounded-2xl border border-amber-400/30 bg-slate-900/95 backdrop-blur-2xl shadow-[0_20px_50px_rgba(0,0,0,0.75)] overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+          >
+            {/* Encabezado con acento madera/dorado */}
+            <div
+              className="px-4 py-3 border-b border-white/10"
+              style={{
+                background: 'linear-gradient(135deg, rgba(139, 90, 52, 0.45) 0%, rgba(30, 27, 46, 0.92) 100%)'
+              }}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    {hoveredTable.number !== null && hoveredTable.number !== undefined && (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-500/25 border border-amber-300/40 text-amber-200 text-[11px] font-extrabold shrink-0">
+                        Mesa #{hoveredTable.number}
+                      </span>
+                    )}
+                    <span className="text-[10px] uppercase tracking-wider text-slate-300/80 font-semibold">
+                      {getShapeLabel(hoveredTable.shape)}
+                    </span>
+                  </div>
+                  <h4 className="text-sm font-bold text-white truncate mt-1">
+                    {hoveredTable.name}
+                  </h4>
+                </div>
+
+                <span
+                  className={`px-2.5 py-1 rounded-xl text-[11px] font-bold shrink-0 border
+                    ${isFull
+                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/35'
+                      : seated > 0
+                        ? 'bg-amber-500/20 text-amber-200 border-amber-400/35'
+                        : 'bg-slate-700/60 text-slate-300 border-white/10'}`}
+                >
+                  {isFull ? 'LLENA' : freeSeats === 1 ? '1 libre' : `${freeSeats} libres`}
+                </span>
+              </div>
+
+              {/* Barra de ocupación + resumen H/M */}
+              <div className="mt-2.5 space-y-1.5">
+                <div className="w-full h-1.5 rounded-full bg-black/40 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all ${isFull ? 'bg-emerald-400' : 'bg-amber-400'}`}
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-slate-300">
+                  <span>
+                    <strong className="text-white">{seated}</strong> / {hoveredTable.capacity} lugares ocupados ({pct}%)
+                  </span>
+                  <span className="flex items-center gap-2">
+                    <span className="text-indigo-300 font-semibold">👨 {menCount}</span>
+                    <span className="text-pink-300 font-semibold">👩 {womenCount}</span>
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Listado de invitados sentados */}
+            <div className="p-3.5 max-h-[260px] overflow-hidden">
+              {guests.length === 0 ? (
+                <div className="py-4 text-center text-xs text-slate-400 italic">
+                  Aún no hay invitados asignados en esta mesa.
+                </div>
+              ) : (
+                <div className={`grid ${isTwoCols ? 'grid-cols-2 gap-x-2.5 gap-y-1' : 'grid-cols-1 gap-1'}`}>
+                  {guests.map((g, idx) => {
+                    const isHighlighted = hoveredTableInfo.hoveredGuestId === g.id
+                    return (
+                      <div
+                        key={g.id}
+                        className={`flex items-center gap-2 px-2 py-1 rounded-lg text-xs transition-colors
+                          ${isHighlighted
+                            ? 'bg-amber-500/25 border border-amber-400/45 text-amber-100 font-bold'
+                            : 'bg-white/[0.03] text-slate-200'}`}
+                      >
+                        <span className="text-[10px] font-bold text-slate-400 w-4 text-right shrink-0">
+                          {idx + 1}.
+                        </span>
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${g.gender === 'M' ? 'bg-indigo-400' : 'bg-pink-400'}`}
+                        />
+                        <span className="truncate">{g.name}</span>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Pie informativo */}
+            <div className="px-3.5 py-2 bg-black/35 border-t border-white/5 flex items-center justify-between text-[10px] text-slate-400">
+              <span>
+                {freeSeats > 0
+                  ? `Quedan ${freeSeats} ${freeSeats === 1 ? 'lugar disponible' : 'lugares disponibles'}`
+                  : 'Mesa al 100% de su capacidad'}
+              </span>
+              <span className="text-amber-300/80 font-medium">Clic para administrar</span>
+            </div>
+          </div>
+        )
+      })()}
+
       {/* EDIT TABLE MODAL */}
       {editingTable && (
         <div
