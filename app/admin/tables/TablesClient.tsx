@@ -1,7 +1,71 @@
 'use client'
 
 import { useState, useRef, useEffect } from 'react'
+import { jsPDF } from 'jspdf'
+import autoTable from 'jspdf-autotable'
+import * as XLSX from 'xlsx'
 import { createTable, updateTable, updateTablePosition, updateTableRotation, assignGuestToTable, deleteTable, createLayoutElement, updateLayoutElementPosition, updateLayoutElementRotation, updateLayoutElementSize, deleteLayoutElement } from './actions'
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer)
+  const chunkSize = 0x8000
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + chunkSize)))
+  }
+  return btoa(binary)
+}
+
+function isIOSDevice(): boolean {
+  if (typeof navigator === 'undefined') return false
+  return (
+    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  )
+}
+
+function triggerDirectDownload(buffer: ArrayBuffer, filename: string, mimeType: string) {
+  if (isIOSDevice()) {
+    // En iOS (Safari y Brave sobre WebKit), los enlaces blob con `download` suelen fallar o solo abrir vista previa.
+    // Enviar un POST real al endpoint que responde con `Content-Disposition: attachment` activa la descarga nativa en iPhone.
+    const form = document.createElement('form')
+    form.method = 'POST'
+    form.action = '/api/download-file'
+    form.style.display = 'none'
+
+    const fields: Record<string, string> = {
+      filename,
+      mimeType,
+      base64: arrayBufferToBase64(buffer)
+    }
+    Object.entries(fields).forEach(([key, val]) => {
+      const input = document.createElement('input')
+      input.type = 'hidden'
+      input.name = key
+      input.value = val
+      form.appendChild(input)
+    })
+
+    document.body.appendChild(form)
+    form.submit()
+    setTimeout(() => {
+      if (form.parentNode) form.parentNode.removeChild(form)
+    }, 1500)
+    return
+  }
+
+  const blob = new Blob([buffer], { type: mimeType })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.rel = 'noopener noreferrer'
+  a.style.display = 'none'
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  setTimeout(() => URL.revokeObjectURL(url), 60000)
+}
 
 type Guest = { id: number, name: string, gender: string, tableId: number | null, rsvpStatus: string }
 type Table = { id: number, number: number | null, name: string, capacity: number, shape: string, x_position: number, y_position: number, rotation: number, guests: Guest[] }
@@ -143,6 +207,8 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
   // UI State
   const [isDrawerOpen, setIsDrawerOpen] = useState(false)
   const [showAddMenu, setShowAddMenu] = useState(false)
+  const [showReportsMenu, setShowReportsMenu] = useState(false)
+  const [isFullscreen, setIsFullscreen] = useState(false)
   const [hoveredTableInfo, setHoveredTableInfo] = useState<{
     tableId: number
     rect: { left: number; right: number; top: number; bottom: number }
@@ -150,6 +216,7 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
   } | null>(null)
 
   const containerRef = useRef<HTMLDivElement>(null)
+  const canvasRef = useRef<HTMLDivElement>(null)
   const wrapperRef = useRef<HTMLDivElement>(null)
   const tableElRefs = useRef<Record<number, HTMLDivElement | null>>({})
   const [isPanning, setIsPanning] = useState(false)
@@ -184,8 +251,8 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
     pointerId: number
   } | null>(null)
 
-  const handleExportMapPDF = async () => {
-    const { jsPDF } = await import('jspdf')
+  const handleExportMapPDF = (mode: 'download' | 'preview' = 'download') => {
+    setShowReportsMenu(false)
 
     // Buscar los límites reales del mapa (considerando rotación y sillas alrededor de las mesas)
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
@@ -416,8 +483,8 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
       return rank(a.data.type) - rank(b.data.type)
     })
 
-    // Renderizar el plano en un Canvas de alta resolución (~254 DPI) con textura de madera, sillas con respaldo y estilo oscuro idéntico al editor
-    const dpiScale = 10 // 10 px/mm => 2810 x 1635 px
+    // Renderizar el plano en un Canvas de alta resolución (~203 DPI) con textura de madera, sillas con respaldo y estilo oscuro idéntico al editor
+    const dpiScale = 8 // 8 px/mm => 2248 x 1308 px (nítido para impresión y ligero para descarga móvil)
     const canvas = document.createElement('canvas')
     canvas.width = Math.round(frameW * dpiScale)
     canvas.height = Math.round(frameH * dpiScale)
@@ -448,7 +515,9 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
     if (ctx) {
       ctx.scale(dpiScale, dpiScale)
 
-      // 1) Fondo slate-950 y cuadrícula arquitectónica sutil igual al plano en vivo
+      // 1) Fondo slate-950 completo (evita artefactos en las esquinas al exportar en JPEG) y cuadrícula arquitectónica sutil
+      ctx.fillStyle = '#020617'
+      ctx.fillRect(0, 0, frameW, frameH)
       drawRoundedRectPath(ctx, 0, 0, frameW, frameH, 2.5)
       ctx.fillStyle = '#020617'
       ctx.fill()
@@ -828,8 +897,8 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
       ctx.lineWidth = 0.35
       ctx.stroke()
 
-      const mapImageData = canvas.toDataURL('image/png')
-      doc.addImage(mapImageData, 'PNG', frameX, frameY, frameW, frameH, undefined, 'FAST')
+      const mapImageData = canvas.toDataURL('image/jpeg', 0.9)
+      doc.addImage(mapImageData, 'JPEG', frameX, frameY, frameW, frameH, undefined, 'FAST')
     }
 
     // Banda inferior oscura de Simbología (Leyenda)
@@ -1184,11 +1253,18 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
       }
     }
 
-    const pdfBlob = doc.output('blob')
-    const pdfUrl = URL.createObjectURL(pdfBlob)
-    const opened = window.open(pdfUrl, '_blank')
-    if (!opened) {
-      doc.save('Croquis_Interactivo_Mesas_M&O.pdf')
+    const filename = 'Croquis_Interactivo_Mesas_MO.pdf'
+    const pdfBuffer = doc.output('arraybuffer')
+    if (mode === 'preview' && !isIOSDevice()) {
+      const pdfBlob = new Blob([pdfBuffer], { type: 'application/pdf' })
+      const pdfUrl = URL.createObjectURL(pdfBlob)
+      const opened = window.open(pdfUrl, '_blank')
+      if (!opened) {
+        triggerDirectDownload(pdfBuffer, filename, 'application/pdf')
+      }
+      setTimeout(() => URL.revokeObjectURL(pdfUrl), 60000)
+    } else {
+      triggerDirectDownload(pdfBuffer, filename, 'application/pdf')
     }
   }
 
@@ -1265,9 +1341,8 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
     }
   }
 
-  const handleExportPDF = async () => {
-    const { jsPDF } = await import('jspdf')
-    const autoTable = (await import('jspdf-autotable')).default
+  const handleExportPDF = (mode: 'download' | 'preview' = 'download') => {
+    setShowReportsMenu(false)
 
     const {
       tableGroups,
@@ -1442,16 +1517,23 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
       doc.text(`Página ${i} de ${totalPages}`, 105, 290, { align: 'center' })
     }
 
-    const pdfBlob = doc.output('blob')
-    const pdfUrl = URL.createObjectURL(pdfBlob)
-    const opened = window.open(pdfUrl, '_blank')
-    if (!opened) {
-      doc.save('Reporte_Invitados_Por_Mesa_M&O.pdf')
+    const filename = 'Reporte_Invitados_Por_Mesa_MO.pdf'
+    const pdfBuffer = doc.output('arraybuffer')
+    if (mode === 'preview' && !isIOSDevice()) {
+      const pdfBlob = new Blob([pdfBuffer], { type: 'application/pdf' })
+      const pdfUrl = URL.createObjectURL(pdfBlob)
+      const opened = window.open(pdfUrl, '_blank')
+      if (!opened) {
+        triggerDirectDownload(pdfBuffer, filename, 'application/pdf')
+      }
+      setTimeout(() => URL.revokeObjectURL(pdfUrl), 60000)
+    } else {
+      triggerDirectDownload(pdfBuffer, filename, 'application/pdf')
     }
   }
 
-  const handleExportExcel = async () => {
-    const XLSX = await import('xlsx')
+  const handleExportExcel = () => {
+    setShowReportsMenu(false)
     const {
       tableGroups,
       unassignedConfirmed,
@@ -1598,7 +1680,12 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
     ]
     XLSX.utils.book_append_sheet(wb, wsSummary, 'Resumen de Mesas')
 
-    XLSX.writeFile(wb, 'Reporte_Invitados_Por_Mesa_M&O.xlsx')
+    const xlsxBuffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer
+    triggerDirectDownload(
+      xlsxBuffer,
+      'Reporte_Invitados_Por_Mesa_MO.xlsx',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    )
   }
 
   const openEditTableModal = (table: Table) => {
@@ -1688,7 +1775,11 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
     }
     
     e.stopPropagation()
-    e.currentTarget.setPointerCapture(e.pointerId)
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {
+      // Ignorar si el navegador móvil no permite captura en este puntero
+    }
     
     dragRef.current = {
       id, type,
@@ -1729,7 +1820,11 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
     e.stopPropagation()
     
     const drag = dragRef.current
-    e.currentTarget.releasePointerCapture(drag.pointerId)
+    try {
+      e.currentTarget.releasePointerCapture(drag.pointerId)
+    } catch {
+      // Ignorar si la captura ya fue liberada
+    }
     dragRef.current = null
     
     const override = positionOverrides[`${drag.type}_${drag.id}`]
@@ -1766,34 +1861,142 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
     g.tableId === null && g.rsvpStatus === 'CONFIRMED' && g.name.toLowerCase().includes(guestSearch.toLowerCase())
   )
 
-  useEffect(() => {
+  const centerMapOnContent = (autoFitZoom = true, smooth = true) => {
     const container = containerRef.current
-    if (!container) return
-    const stage = initialLayout.find(l => l.type === 'STAGE');
-    const targetX = stage ? stage.x_position + stage.width / 2 : 1250;
-    const targetY = stage ? stage.y_position + stage.height / 2 : 900;
-    
-    setTimeout(() => {
-      const marginX = window.innerWidth / 2;
-      const marginY = window.innerHeight / 2;
-      container.scrollTo({
-        left: marginX + targetX - (container.clientWidth / 2),
-        top: marginY + targetY - (container.clientHeight / 2),
-        behavior: 'auto'
-      });
-    }, 50);
-  }, []) 
+    const canvasEl = canvasRef.current
+    if (!container || !canvasEl) return
+
+    // Calcular el bounding box real de todas las mesas (con sus sillas) y elementos del salón
+    let minX = Infinity
+    let minY = Infinity
+    let maxX = -Infinity
+    let maxY = -Infinity
+
+    initialLayout.forEach(l => {
+      const override = positionOverrides[`LAYOUT_${l.id}`]
+      const x = override ? override.x : l.x_position
+      const y = override ? override.y : l.y_position
+      const r = override && override.r !== undefined ? override.r : (l.rotation || 0)
+      const isRot90 = (r % 180) !== 0
+      const cx = x + l.width / 2
+      const cy = y + l.height / 2
+      const effW = isRot90 ? l.height : l.width
+      const effH = isRot90 ? l.width : l.height
+      minX = Math.min(minX, cx - effW / 2)
+      minY = Math.min(minY, cy - effH / 2)
+      maxX = Math.max(maxX, cx + effW / 2)
+      maxY = Math.max(maxY, cy + effH / 2)
+    })
+
+    initialTables.forEach(t => {
+      const geom = getTableGeometry(t.shape, t.capacity, t.guests.length)
+      const override = positionOverrides[`TABLE_${t.id}`]
+      const x = override ? override.x : t.x_position
+      const y = override ? override.y : t.y_position
+      const r = override && override.r !== undefined ? override.r : (t.rotation || 0)
+      const isRot90 = (r % 180) !== 0
+      const cx = x + geom.width / 2
+      const cy = y + geom.height / 2
+      const halo = geom.seatExtent + 8
+      const effW = (isRot90 ? geom.height : geom.width) + halo * 2
+      const effH = (isRot90 ? geom.width : geom.height) + halo * 2
+      minX = Math.min(minX, cx - effW / 2)
+      minY = Math.min(minY, cy - effH / 2)
+      maxX = Math.max(maxX, cx + effW / 2)
+      maxY = Math.max(maxY, cy + effH / 2)
+    })
+
+    const hasContent = Number.isFinite(minX) && Number.isFinite(maxX)
+    const targetX = hasContent ? (minX + maxX) / 2 : 1250
+    const targetY = hasContent ? (minY + maxY) / 2 : 900
+
+    let nextZoom = zoom
+    if (autoFitZoom && hasContent) {
+      const contentW = Math.max(200, maxX - minX + 40)
+      const contentH = Math.max(200, maxY - minY + 40)
+      const availW = Math.max(240, container.clientWidth - 28)
+      const availH = Math.max(240, container.clientHeight - 140)
+      const fitScale = Math.min(availW / contentW, availH / contentH)
+      nextZoom = Number(Math.max(0.2, Math.min(1, fitScale)).toFixed(2))
+      setZoom(nextZoom)
+    }
+
+    const scrollToCenter = () => {
+      const c = containerRef.current
+      const el = canvasRef.current
+      if (!c || !el) return
+      const left = el.offsetLeft + targetX * nextZoom - c.clientWidth / 2
+      const top = el.offsetTop + targetY * nextZoom - c.clientHeight / 2
+      c.scrollTo({
+        left: Math.max(0, left),
+        top: Math.max(0, top),
+        behavior: smooth ? 'smooth' : 'auto'
+      })
+    }
+
+    requestAnimationFrame(() => {
+      setTimeout(scrollToCenter, 60)
+    })
+  }
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      centerMapOnContent(typeof window !== 'undefined' && window.innerWidth < 1024, false)
+    }, 80)
+    return () => clearTimeout(timer)
+  }, [])
+
+  // Bloquear scroll del body en modo pantalla completa (compatible con iPhone Safari y Brave)
+  useEffect(() => {
+    if (isFullscreen) {
+      const prevOverflow = document.body.style.overflow
+      document.body.style.overflow = 'hidden'
+      return () => {
+        document.body.style.overflow = prevOverflow
+      }
+    }
+  }, [isFullscreen])
+
+  // Sincronizar salida de pantalla completa nativa (tecla ESC en PC/Android)
+  useEffect(() => {
+    const syncNativeFullscreen = () => {
+      const nativeEl = document.fullscreenElement || (document as any).webkitFullscreenElement
+      if (!nativeEl) {
+        setIsFullscreen(false)
+      }
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isFullscreen && !editingTable) {
+        setIsFullscreen(false)
+      }
+    }
+    document.addEventListener('fullscreenchange', syncNativeFullscreen)
+    document.addEventListener('webkitfullscreenchange', syncNativeFullscreen)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('fullscreenchange', syncNativeFullscreen)
+      document.removeEventListener('webkitfullscreenchange', syncNativeFullscreen)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [isFullscreen, editingTable])
 
   const handleCanvasPointerDown = (e: React.PointerEvent) => {
     if ((e.target as HTMLElement).closest('button, select, .context-menu')) return
     setSelectedItem(null)
     setHoveredTableInfo(null)
     setShowAddMenu(false)
+    setShowReportsMenu(false)
+    // En pantallas táctiles (iPhone Safari/Brave), dejamos el scroll nativo con inercia de overflow-auto
+    if (e.pointerType === 'touch') return
     setIsPanning(true)
     setPanStart({ x: e.clientX, y: e.clientY })
     if (containerRef.current) {
       containerRef.current.style.cursor = 'grabbing'
-      e.currentTarget.setPointerCapture(e.pointerId)
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId)
+      } catch {
+        // Ignorar en navegadores móviles que no soportan captura en este gesto
+      }
     }
   }
 
@@ -1810,49 +2013,57 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
     setIsPanning(false)
     if (containerRef.current) {
       containerRef.current.style.cursor = 'default'
-      e.currentTarget.releasePointerCapture(e.pointerId)
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId)
+      } catch {
+        // Ignorar si la captura ya fue liberada
+      }
     }
   }
 
-  const handleFullscreenAndCenter = () => {
-    const container = containerRef.current;
-    const wrapper = wrapperRef.current;
-    if (!container || !wrapper) return;
+  const handleToggleFullscreen = () => {
+    const wrapper = wrapperRef.current
+    if (!wrapper) return
 
-    const willEnterFullscreen = !document.fullscreenElement;
-    if (willEnterFullscreen) {
-      wrapper.requestFullscreen().catch(err => console.log('Error al entrar a pantalla completa:', err));
-    } else {
-      document.exitFullscreen();
+    const willEnter = !isFullscreen
+    setShowReportsMenu(false)
+    setHoveredTableInfo(null)
+    // 1) Activar/desactivar pantalla completa por CSS (funciona en iPhone Safari, Brave, Chrome iOS y escritorio)
+    setIsFullscreen(willEnter)
+
+    // 2) En dispositivos que sí soportan Fullscreen API nativa (PC/Android), también la activamos sin romper iOS
+    try {
+      const anyWrapper = wrapper as any
+      const anyDoc = document as any
+      if (willEnter) {
+        if (typeof anyWrapper.requestFullscreen === 'function') {
+          Promise.resolve(anyWrapper.requestFullscreen()).catch(() => {})
+        } else if (typeof anyWrapper.webkitRequestFullscreen === 'function') {
+          Promise.resolve(anyWrapper.webkitRequestFullscreen()).catch(() => {})
+        }
+      } else {
+        if (anyDoc.fullscreenElement && typeof anyDoc.exitFullscreen === 'function') {
+          Promise.resolve(anyDoc.exitFullscreen()).catch(() => {})
+        } else if (anyDoc.webkitFullscreenElement && typeof anyDoc.webkitExitFullscreen === 'function') {
+          Promise.resolve(anyDoc.webkitExitFullscreen()).catch(() => {})
+        }
+      }
+    } catch {
+      // Fallback CSS ya está activo
     }
 
-    const stage = initialLayout.find(l => l.type === 'STAGE');
-    const danceFloor = initialLayout.find(l => l.type === 'DANCE_FLOOR');
-    
-    let targetX = 1250;
-    let targetY = 900;
-    
-    if (stage && danceFloor) {
-      targetX = ((stage.x_position + stage.width / 2) + (danceFloor.x_position + danceFloor.width / 2)) / 2;
-      targetY = ((stage.y_position + stage.height / 2) + (danceFloor.y_position + danceFloor.height / 2)) / 2;
-    } else if (stage) {
-      targetX = stage.x_position + stage.width / 2;
-      targetY = stage.y_position + stage.height / 2;
-    } else if (danceFloor) {
-      targetX = danceFloor.x_position + danceFloor.width / 2;
-      targetY = danceFloor.y_position + danceFloor.height / 2;
-    }
-
+    // 3) Re-centrar y ajustar el plano automáticamente al nuevo tamaño de pantalla (dos pasadas por el ajuste de barra en iOS)
     setTimeout(() => {
-      const marginX = window.innerWidth / 2;
-      const marginY = window.innerHeight / 2;
-      
-      container.scrollTo({
-        left: marginX + (targetX * zoom) - (container.clientWidth / 2),
-        top: marginY + (targetY * zoom) - (container.clientHeight / 2),
-        behavior: 'smooth'
-      });
-    }, willEnterFullscreen ? 400 : 100);
+      centerMapOnContent(true, false)
+    }, 120)
+    setTimeout(() => {
+      centerMapOnContent(true, false)
+    }, 360)
+  }
+
+  const handleCenterMap = () => {
+    setShowReportsMenu(false)
+    centerMapOnContent(true, true)
   }
 
   const renderSeats = (table: Table, geom: ReturnType<typeof getTableGeometry>, rot: number) => {
@@ -1914,63 +2125,220 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
   }
 
   return (
-    <div ref={wrapperRef} className="flex flex-col h-[calc(100vh-64px)] w-full overflow-hidden bg-slate-950 text-slate-200 font-sans relative">
+    <div
+      ref={wrapperRef}
+      className={
+        isFullscreen
+          ? 'fixed inset-0 z-[100] flex flex-col w-screen h-[100dvh] overflow-hidden bg-slate-950 text-slate-200 font-sans'
+          : 'flex flex-col h-[calc(100vh-64px)] w-full overflow-hidden bg-slate-950 text-slate-200 font-sans relative rounded-2xl border border-white/5'
+      }
+    >
       
       {/* HEADER / TOP CONTROLS */}
-      <div className="absolute top-4 left-4 right-4 z-40 flex justify-between items-start gap-2 pointer-events-none">
-        {/* Zoom & Report Controls */}
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 bg-slate-900/80 backdrop-blur-xl p-1.5 rounded-2xl shadow-2xl border border-white/10 pointer-events-auto max-w-[calc(100%-150px)]">
-          <button onClick={handleFullscreenAndCenter} className="px-3 sm:px-4 h-10 flex items-center justify-center bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/40 rounded-xl font-bold text-xs sm:text-sm border border-indigo-500/20 transition-all">
-            ⛶ Centrar
-          </button>
-          <div className="w-px h-8 bg-white/10 mx-0.5 hidden sm:block"></div>
-          <button onClick={() => setZoom(z => Math.max(0.3, z - 0.1))} className="w-9 h-10 flex items-center justify-center hover:bg-white/10 rounded-xl font-bold text-xl transition-colors">-</button>
-          <span className="px-1.5 sm:px-2.5 flex items-center justify-center text-xs sm:text-sm font-semibold">{Math.round(zoom * 100)}%</span>
-          <button onClick={() => setZoom(z => Math.min(2, z + 0.1))} className="w-9 h-10 flex items-center justify-center hover:bg-white/10 rounded-xl font-bold text-xl transition-colors">+</button>
-          <div className="w-px h-8 bg-white/10 mx-0.5 hidden sm:block"></div>
-          <button 
-            onClick={() => setIsLightMode(!isLightMode)} 
-            className="w-9 h-10 flex items-center justify-center hover:bg-white/10 rounded-xl text-lg transition-colors"
-            title="Alternar Modo Claro/Oscuro"
-          >
-            {isLightMode ? '🌙' : '☀️'}
-          </button>
-          <div className="w-px h-8 bg-white/10 mx-0.5"></div>
-          <button 
-            onClick={handleExportMapPDF} 
-            className="px-3 h-10 flex items-center justify-center gap-1.5 hover:bg-white/10 rounded-xl font-bold text-xs sm:text-sm transition-colors text-slate-300"
-            title="Generar PDF del Croquis del Salón"
-          >
-            🗺️ <span className="hidden md:inline">Croquis</span>
-          </button>
-          <button 
-            onClick={handleExportPDF} 
-            className="px-3 h-10 flex items-center justify-center gap-1.5 bg-purple-500/20 hover:bg-purple-500/35 text-purple-200 border border-purple-500/25 rounded-xl font-bold text-xs sm:text-sm transition-colors"
-            title="Reporte PDF de Invitados Clasificados por Mesa"
-          >
-            📄 PDF Mesas
-          </button>
-          <button 
-            onClick={handleExportExcel} 
-            className="px-3 h-10 flex items-center justify-center gap-1.5 bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 border border-emerald-500/25 rounded-xl font-bold text-xs sm:text-sm transition-colors"
-            title="Reporte Excel de Invitados Clasificados por Mesa"
-          >
-            📊 Excel Mesas
-          </button>
+      <div
+        className="absolute left-3 right-3 sm:left-4 sm:right-4 z-50 flex justify-between items-start gap-2 pointer-events-none"
+        style={{ top: isFullscreen ? 'max(0.75rem, env(safe-area-inset-top))' : '1rem' }}
+      >
+        {/* Zoom, Fullscreen & Direct Download Controls */}
+        <div className="relative pointer-events-auto max-w-[calc(100%-86px)] sm:max-w-[calc(100%-155px)]">
+          <div className="flex flex-wrap items-center gap-1 sm:gap-1.5 bg-slate-900/90 backdrop-blur-xl p-1.5 rounded-2xl shadow-2xl border border-white/10">
+            <button
+              type="button"
+              onClick={handleToggleFullscreen}
+              className={`px-2.5 sm:px-3.5 h-9 sm:h-10 flex items-center justify-center gap-1.5 rounded-xl font-bold text-xs sm:text-sm border transition-all
+                ${isFullscreen
+                  ? 'bg-rose-500/25 text-rose-200 hover:bg-rose-500/40 border-rose-400/35'
+                  : 'bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/40 border-indigo-500/25'}`}
+              title={isFullscreen ? 'Salir de pantalla completa' : 'Ver plano en pantalla completa'}
+            >
+              <span>{isFullscreen ? '✕' : '⛶'}</span>
+              <span className={isFullscreen ? 'inline' : 'hidden sm:inline'}>{isFullscreen ? 'Salir' : 'Pantalla'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCenterMap}
+              className="px-2.5 sm:px-3 h-9 sm:h-10 flex items-center justify-center gap-1 bg-white/5 hover:bg-white/15 text-slate-200 rounded-xl font-bold text-xs sm:text-sm border border-white/10 transition-all"
+              title="Centrar y ajustar todas las mesas a la pantalla"
+            >
+              <span>🎯</span>
+              <span className="hidden md:inline">Centrar</span>
+            </button>
+
+            <div className="w-px h-7 bg-white/10 mx-0.5 hidden sm:block"></div>
+
+            <button
+              type="button"
+              onClick={() => setZoom(z => Number(Math.max(0.2, z - 0.1).toFixed(2)))}
+              className="w-8 sm:w-9 h-9 sm:h-10 flex items-center justify-center hover:bg-white/10 rounded-xl font-bold text-lg sm:text-xl transition-colors"
+              title="Alejar"
+            >
+              -
+            </button>
+            <span className="px-1 sm:px-2 flex items-center justify-center text-xs sm:text-sm font-semibold min-w-[40px]">
+              {Math.round(zoom * 100)}%
+            </span>
+            <button
+              type="button"
+              onClick={() => setZoom(z => Number(Math.min(2, z + 0.1).toFixed(2)))}
+              className="w-8 sm:w-9 h-9 sm:h-10 flex items-center justify-center hover:bg-white/10 rounded-xl font-bold text-lg sm:text-xl transition-colors"
+              title="Acercar"
+            >
+              +
+            </button>
+
+            <div className="w-px h-7 bg-white/10 mx-0.5 hidden sm:block"></div>
+
+            <button
+              type="button"
+              onClick={() => setIsLightMode(!isLightMode)}
+              className="w-8 sm:w-9 h-9 sm:h-10 flex items-center justify-center hover:bg-white/10 rounded-xl text-base sm:text-lg transition-colors"
+              title="Alternar Modo Claro/Oscuro"
+            >
+              {isLightMode ? '🌙' : '☀️'}
+            </button>
+
+            <div className="w-px h-7 bg-white/10 mx-0.5"></div>
+
+            {/* Botón directo de Descargas (funciona perfecto en iPhone Safari/Brave y móvil) */}
+            <button
+              type="button"
+              onClick={() => setShowReportsMenu(prev => !prev)}
+              className={`px-2.5 sm:px-3.5 h-9 sm:h-10 flex items-center justify-center gap-1.5 rounded-xl font-bold text-xs sm:text-sm border transition-all
+                ${showReportsMenu
+                  ? 'bg-amber-500/30 text-amber-100 border-amber-400/50'
+                  : 'bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 border-amber-400/30'}`}
+              title="Descargar reportes en PDF y Excel"
+            >
+              <span>⬇️</span>
+              <span>Reportes</span>
+            </button>
+
+            {/* Accesos directos rápidos en pantallas grandes */}
+            <div className="hidden xl:flex items-center gap-1.5 pl-1 border-l border-white/10">
+              <button
+                type="button"
+                onClick={() => handleExportMapPDF('download')}
+                className="px-3 h-10 flex items-center justify-center gap-1.5 hover:bg-white/10 rounded-xl font-bold text-xs transition-colors text-slate-200"
+                title="Descargar Croquis del Salón en PDF"
+              >
+                🗺️ Croquis PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExportPDF('download')}
+                className="px-3 h-10 flex items-center justify-center gap-1.5 bg-purple-500/20 hover:bg-purple-500/35 text-purple-200 border border-purple-500/25 rounded-xl font-bold text-xs transition-colors"
+                title="Descargar Reporte PDF de Invitados por Mesa"
+              >
+                📄 Lista PDF
+              </button>
+              <button
+                type="button"
+                onClick={handleExportExcel}
+                className="px-3 h-10 flex items-center justify-center gap-1.5 bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 border border-emerald-500/25 rounded-xl font-bold text-xs transition-colors"
+                title="Descargar Reporte Excel de Invitados por Mesa"
+              >
+                📊 Excel
+              </button>
+            </div>
+          </div>
+
+          {/* Menú desplegable de Descargas Directas (Croquis PDF, Lista PDF y Excel) */}
+          {showReportsMenu && (
+            <div className="mt-2 w-[290px] sm:w-[320px] bg-slate-900/95 backdrop-blur-2xl rounded-2xl border border-white/15 shadow-2xl p-3 space-y-2 animate-in fade-in slide-in-from-top-2 duration-150">
+              <div className="flex items-center justify-between px-1 pb-1.5 border-b border-white/10">
+                <span className="text-xs font-bold uppercase tracking-wider text-amber-300">
+                  Descargar Reportes
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowReportsMenu(false)}
+                  className="w-6 h-6 rounded-full hover:bg-white/10 flex items-center justify-center text-slate-400 hover:text-white text-sm"
+                >
+                  ×
+                </button>
+              </div>
+
+              {/* Croquis PDF */}
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleExportMapPDF('download')}
+                  className="flex-1 flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/30 text-left transition-all"
+                >
+                  <span className="text-lg">🗺️</span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-amber-100">Descargar Croquis (PDF)</p>
+                    <p className="text-[10px] text-slate-400 truncate">Plano de mesas en madera + detalle</p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExportMapPDF('preview')}
+                  className="hidden sm:flex w-10 h-11 items-center justify-center rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-slate-300 text-sm transition-colors"
+                  title="Ver Croquis en nueva pestaña"
+                >
+                  👁️
+                </button>
+              </div>
+
+              {/* Lista por Mesas PDF */}
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleExportPDF('download')}
+                  className="flex-1 flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-purple-500/15 hover:bg-purple-500/30 border border-purple-400/30 text-left transition-all"
+                >
+                  <span className="text-lg">📄</span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-purple-100">Descargar Lista por Mesas (PDF)</p>
+                    <p className="text-[10px] text-slate-400 truncate">Invitados clasificados + lista A-Z</p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExportPDF('preview')}
+                  className="hidden sm:flex w-10 h-11 items-center justify-center rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-slate-300 text-sm transition-colors"
+                  title="Ver Lista PDF en nueva pestaña"
+                >
+                  👁️
+                </button>
+              </div>
+
+              {/* Excel por Mesas */}
+              <button
+                type="button"
+                onClick={handleExportExcel}
+                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/30 border border-emerald-400/30 text-left transition-all"
+              >
+                <span className="text-lg">📊</span>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-emerald-200">Descargar Excel por Mesas (.xlsx)</p>
+                  <p className="text-[10px] text-slate-400 truncate">3 hojas: Por Mesa, Alfabética y Resumen</p>
+                </div>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Guest Drawer Toggle */}
         <button 
-          onClick={() => setIsDrawerOpen(!isDrawerOpen)}
-          className={`pointer-events-auto flex items-center gap-2 px-4 sm:px-5 h-12 rounded-2xl shadow-2xl border border-white/10 backdrop-blur-xl transition-all font-semibold text-sm shrink-0
-            ${isDrawerOpen ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-900/80 hover:bg-slate-800 text-slate-200'}`}
+          type="button"
+          onClick={() => { setShowReportsMenu(false); setIsDrawerOpen(!isDrawerOpen) }}
+          className={`pointer-events-auto flex items-center gap-1.5 sm:gap-2 px-3 sm:px-5 h-10 sm:h-12 rounded-2xl shadow-2xl border border-white/10 backdrop-blur-xl transition-all font-semibold text-xs sm:text-sm shrink-0
+            ${isDrawerOpen ? 'bg-indigo-600 text-white border-indigo-500' : 'bg-slate-900/90 hover:bg-slate-800 text-slate-200'}`}
         >
-          👥 Invitados {unassignedGuests.length > 0 && <span className="bg-rose-500 text-white px-2 py-0.5 rounded-full text-xs">{unassignedGuests.length}</span>}
+          <span>👥</span>
+          <span className="hidden sm:inline">Invitados</span>
+          {unassignedGuests.length > 0 && <span className="bg-rose-500 text-white px-2 py-0.5 rounded-full text-xs">{unassignedGuests.length}</span>}
         </button>
       </div>
 
       {/* FLOATING BOTTOM DOCK */}
-      <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-40 flex flex-col items-center">
+      <div
+        className="absolute left-1/2 -translate-x-1/2 z-40 flex flex-col items-center"
+        style={{ bottom: isFullscreen ? 'max(1.25rem, env(safe-area-inset-bottom))' : '1.5rem' }}
+      >
         {showAddMenu && (
           <div className="mb-4 bg-slate-900/95 backdrop-blur-2xl p-6 rounded-3xl shadow-2xl border border-white/10 w-[340px] animate-in slide-in-from-bottom-4 fade-in duration-200">
             <h3 className="font-semibold text-white mb-4 flex items-center gap-2 text-sm border-b border-white/10 pb-2">➕ Añadir Elemento</h3>
@@ -2031,7 +2399,7 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
 
       {/* GUEST DRAWER (RIGHT PANEL) */}
       <div 
-        className={`fixed top-16 right-0 bottom-0 w-80 bg-slate-900/95 backdrop-blur-2xl border-l border-white/10 shadow-2xl z-50 transform transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] flex flex-col
+        className={`fixed ${isFullscreen ? 'top-0' : 'top-16'} right-0 bottom-0 w-80 max-w-[90vw] bg-slate-900/95 backdrop-blur-2xl border-l border-white/10 shadow-2xl z-[110] transform transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] flex flex-col
           ${isDrawerOpen ? 'translate-x-0' : 'translate-x-full'}`}
       >
         <div className="p-5 border-b border-white/10 flex justify-between items-center bg-white/5">
@@ -2040,13 +2408,28 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
         </div>
         
         <div className="p-4 border-b border-white/5 space-y-2">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Reportes por Mesa</p>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Descargar Reportes</p>
+          <button
+            type="button"
+            onClick={() => handleExportMapPDF('download')}
+            className="w-full bg-amber-600/20 hover:bg-amber-600/35 border border-amber-500/30 text-amber-200 p-2.5 rounded-xl text-xs font-semibold transition-all flex items-center justify-center gap-1.5"
+          >
+            ⬇️ Descargar Croquis (PDF)
+          </button>
           <div className="grid grid-cols-2 gap-2">
-            <button onClick={handleExportPDF} className="bg-purple-600/25 hover:bg-purple-600/40 border border-purple-500/30 text-purple-200 p-2.5 rounded-xl text-xs font-semibold transition-all flex items-center justify-center gap-1.5">
-              📄 PDF
+            <button
+              type="button"
+              onClick={() => handleExportPDF('download')}
+              className="bg-purple-600/25 hover:bg-purple-600/40 border border-purple-500/30 text-purple-200 p-2.5 rounded-xl text-xs font-semibold transition-all flex items-center justify-center gap-1.5"
+            >
+              ⬇️ Lista PDF
             </button>
-            <button onClick={handleExportExcel} className="bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/30 text-emerald-300 p-2.5 rounded-xl text-xs font-semibold transition-all flex items-center justify-center gap-1.5">
-              📊 Excel
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              className="bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/30 text-emerald-300 p-2.5 rounded-xl text-xs font-semibold transition-all flex items-center justify-center gap-1.5"
+            >
+              ⬇️ Excel
             </button>
           </div>
         </div>
@@ -2102,6 +2485,7 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
         className={`absolute inset-0 w-full h-full overflow-auto transition-colors duration-500 ${isLightMode ? 'bg-[#f8f9fa]' : 'bg-slate-950'}`}
       >
         <div 
+          ref={canvasRef}
           className="relative min-w-[2500px] min-h-[1800px]"
           onDragOver={onDragOverCanvas}
           onDrop={async (e) => {
@@ -2542,7 +2926,7 @@ export default function TablesClient({ initialTables, initialGuests, initialLayo
       {/* EDIT TABLE MODAL */}
       {editingTable && (
         <div
-          className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150"
+          className="fixed inset-0 z-[120] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150"
           onClick={() => setEditingTable(null)}
           onPointerDown={(e) => e.stopPropagation()}
         >
